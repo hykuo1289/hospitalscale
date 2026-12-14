@@ -1,0 +1,2475 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>桃竹苗醫院規模消長 3D 地理時空模型（2013–2024）</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden;
+    background: #070d19;
+    color: #e2e8f0;
+    font-family: "Inter", "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    user-select: none;
+  }
+  #canvas-container {
+    position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
+  }
+  #label-layer {
+    position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden;
+  }
+  .map-label {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(15, 23, 42, 0.84);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #f8fafc;
+    white-space: nowrap;
+    backdrop-filter: blur(4px);
+    transition: opacity 0.15s ease;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+  }
+  .map-label.county-lbl {
+    background: rgba(7, 13, 25, 0.55);
+    border: none;
+    color: #94a3b8;
+    font-size: 12px;
+    letter-spacing: 0.18em;
+    transform: translate(-50%, -50%);
+  }
+  .map-label.highlight {
+    background: rgba(6, 182, 212, 0.94);
+    border-color: #cffafe;
+    color: #082f49;
+    font-weight: 700;
+    z-index: 10;
+  }
+  .glass {
+    background: rgba(11, 18, 33, 0.86);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+  }
+  .pill-btn {
+    transition: all 0.15s ease;
+  }
+  .pill-btn.active {
+    background: #0891b2;
+    color: #ffffff;
+    border-color: #22d3ee;
+  }
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    background: rgba(148, 163, 184, 0.28);
+    height: 6px;
+    border-radius: 999px;
+    outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: #22d3ee;
+    border: 2px solid #082f49;
+    cursor: pointer;
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.65);
+  }
+  .custom-scroll::-webkit-scrollbar { width: 5px; }
+  .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+  .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.3); border-radius: 99px; }
+</style>
+</head>
+<body>
+
+<div id="canvas-container"></div>
+<div id="label-layer"></div>
+
+<!-- Hover Tooltip -->
+<div id="hover-tooltip" class="fixed z-30 pointer-events-none hidden glass rounded-lg px-3 py-2 text-xs shadow-2xl max-w-[270px]">
+  <div id="tt-name" class="font-bold text-white text-sm"></div>
+  <div id="tt-meta" class="text-slate-300 mt-0.5"></div>
+  <div class="flex items-center gap-3 mt-1.5 text-xs tabular-nums">
+    <span id="tt-share" class="font-bold text-cyan-300"></span>
+    <span id="tt-rev" class="font-bold text-amber-300"></span>
+  </div>
+  <div class="text-[10px] text-slate-400 mt-1">點擊建築檢視 2013–2024 市佔率與總營業額</div>
+</div>
+
+<!-- Top Navigation & Collapsible Settings Bar -->
+<header class="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-col md:flex-row md:items-start md:justify-between gap-2 pointer-events-none">
+  <!-- Compact Title + Mobile/Desktop Quick Toggles -->
+  <div class="glass rounded-xl px-3 py-2 pointer-events-auto flex items-center justify-between gap-2 shadow-xl">
+    <div class="min-w-0">
+      <div class="flex items-center gap-2">
+        <h1 class="text-sm md:text-base font-bold text-white tracking-tight leading-tight truncate">桃竹苗醫院市占消長 3D 地圖</h1>
+        <span id="mobile-year-badge" class="md:hidden text-xs font-extrabold text-cyan-300 tabular-nums bg-cyan-950/80 border border-cyan-700/50 px-1.5 py-0.5 rounded">2024</span>
+      </div>
+      <div class="flex items-center gap-1.5 mt-0.5">
+        <span class="text-[10px] md:text-[11px] text-slate-400 truncate">建築體積 ∝ 桃竹苗市占率（2013–2024）</span>
+        <span id="map-status" class="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-700/40 shrink-0">載入地形中…</span>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btn-toggle-hud" type="button" class="pill-btn px-2.5 py-1 rounded-lg border border-slate-600 bg-slate-800/90 text-slate-100 hover:border-cyan-400 text-xs whitespace-nowrap">數據面板</button>
+      <button id="btn-toggle-settings" type="button" class="pill-btn px-2.5 py-1 rounded-lg border border-slate-600 bg-slate-800/90 text-slate-100 hover:border-cyan-400 text-xs whitespace-nowrap">⚙ 設定</button>
+    </div>
+  </div>
+
+  <!-- Collapsible Settings Drawer (Hidden by default on mobile, open on desktop) -->
+  <div id="settings-panel" class="glass rounded-xl px-2.5 py-2 pointer-events-auto hidden md:flex flex-wrap items-center gap-1.5 shadow-xl text-xs">
+    <div class="relative">
+      <input id="hospital-search" type="text" placeholder="🔍 搜尋醫院…" autocomplete="off" aria-label="搜尋醫院" class="bg-slate-900/90 text-slate-100 placeholder-slate-400 border border-slate-700 rounded-lg px-2.5 py-1 text-xs w-32 sm:w-36 outline-none focus:border-cyan-400">
+      <div id="hospital-search-results" class="hidden absolute left-0 top-full mt-1 w-56 max-h-56 overflow-y-auto custom-scroll bg-slate-900/95 border border-slate-700 rounded-lg shadow-2xl z-50 py-1"></div>
+    </div>
+    <select id="county-filter" aria-label="篩選縣市" class="bg-slate-900/90 text-slate-100 border border-slate-700 rounded-lg px-2 py-1 text-xs outline-none focus:border-cyan-400">
+      <option value="ALL">全部縣市</option>
+      <option value="桃園市">桃園市</option>
+      <option value="新竹市">新竹市</option>
+      <option value="新竹縣">新竹縣</option>
+      <option value="苗栗縣">苗栗縣</option>
+    </select>
+    <select id="tier-filter" aria-label="篩選層級" class="bg-slate-900/90 text-slate-100 border border-slate-700 rounded-lg px-2 py-1 text-xs outline-none focus:border-cyan-400">
+      <option value="ALL">全部層級</option>
+      <option value="醫學中心">醫學中心</option>
+      <option value="區域醫院">區域醫院</option>
+      <option value="財報地區">地區醫院(財報)</option>
+      <option value="推估地區">地區醫院(1–2.75億)</option>
+    </select>
+    <button id="btn-scale-mode" type="button" class="pill-btn px-2.5 py-1 rounded-lg border border-slate-600 bg-slate-800/80 text-slate-200 hover:border-cyan-400" title="切換建築體積與高度比例尺">體積 ∝ 佔比</button>
+    <button id="btn-toggle-lcg" type="button" class="pill-btn px-2.5 py-1 rounded-lg border border-slate-600 bg-slate-800/80 text-slate-200 hover:border-cyan-400" title="隱藏林口長庚並重算在地市占率">含林口長庚</button>
+    <button id="btn-close-settings" type="button" class="md:hidden ml-auto px-2 py-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" aria-label="收合設定">✕</button>
+  </div>
+</header>
+
+<!-- Left Live Dashboard HUD (Collapsible; starts closed on mobile, open on desktop) -->
+<aside id="left-hud" class="fixed top-16 md:top-20 left-2.5 right-2.5 md:right-auto z-20 md:w-72 max-h-[calc(100vh-175px)] md:max-h-[calc(100vh-195px)] glass rounded-xl p-3.5 shadow-2xl hidden md:flex flex-col gap-3 overflow-y-auto custom-scroll">
+  <div class="flex items-start justify-between border-b border-slate-700/70 pb-2.5 gap-2">
+    <div>
+      <div class="text-[11px] text-slate-400">當前展示年份</div>
+      <div id="hud-year" class="text-3xl font-extrabold text-cyan-300 tabular-nums leading-none mt-0.5">2024</div>
+    </div>
+    <div class="text-right flex-1">
+      <div id="hud-provenance" class="text-[10px] px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-700/60 inline-block">官方財報／申報實測年</div>
+      <div class="text-[11px] text-slate-400 mt-1">現役 <span id="hud-count" class="text-white font-semibold tabular-nums">54</span> 家</div>
+    </div>
+    <button id="btn-close-hud" type="button" class="text-slate-400 hover:text-white px-1.5 py-0.5 rounded hover:bg-slate-800 text-xs" aria-label="收合數據面板">✕</button>
+  </div>
+
+  <div class="grid grid-cols-2 gap-2">
+    <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800">
+      <div class="text-[10px] text-slate-400">桃竹苗母體總額</div>
+      <div id="hud-total" class="text-base font-bold text-white tabular-nums mt-0.5">1,125.4 億</div>
+    </div>
+    <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800">
+      <div class="text-[10px] text-slate-400">較 2016 變化</div>
+      <div id="hud-growth" class="text-base font-bold text-emerald-400 tabular-nums mt-0.5">+51.5%</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="text-[11px] font-semibold text-slate-300 mb-1.5">四縣市即時市占率（%）</div>
+    <div id="hud-county-bars" class="space-y-1.5"></div>
+  </div>
+
+  <div>
+    <div class="text-[11px] font-semibold text-slate-300 mb-1.5 flex justify-between">
+      <span>當年市占 Top 6 醫院</span>
+      <span class="text-[10px] text-slate-400 font-normal">點選飛往定位</span>
+    </div>
+    <div id="hud-top-list" class="space-y-1"></div>
+  </div>
+
+  <div class="border-t border-slate-700/70 pt-2 text-[10px] text-slate-400 space-y-1.5">
+    <div class="text-[10px] font-semibold text-slate-300">建築顏色：Google Maps 評分</div>
+    <div class="grid grid-cols-2 gap-x-2 gap-y-1">
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-400 inline-block shrink-0"></span>≥ 4.0 分（綠）</span>
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-sky-400 inline-block shrink-0"></span>3.5–3.99 分（藍）</span>
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-amber-400 inline-block shrink-0"></span>3.0–3.49 分（黃）</span>
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm bg-red-500 inline-block shrink-0"></span>&lt; 3.0 分（紅）</span>
+    </div>
+    <div class="leading-relaxed">建築 3D 體積與當年市佔率成正比；2021年起新竹臺大合併計於經國路，新竹馬偕與馬偕兒童合併計於光復路總院。</div>
+  </div>
+</aside>
+
+<!-- Right Hospital Inspector Drawer (Compact, unobtrusive card) -->
+<aside id="inspector-drawer" class="fixed top-16 md:top-20 right-2.5 md:right-3 z-30 w-[264px] sm:w-[276px] max-h-[48vh] md:max-h-[calc(100vh-210px)] glass rounded-xl p-3 shadow-2xl hidden flex-col gap-2 overflow-y-auto custom-scroll">
+  <div class="flex items-start justify-between gap-1.5 border-b border-slate-700/70 pb-2">
+    <div class="min-w-0">
+      <div class="flex flex-wrap items-center gap-1">
+        <span id="ins-badge" class="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-700/50 inline-block">醫學中心</span>
+        <span id="ins-rating-badge" class="text-[9px] px-1.5 py-0.5 rounded font-bold border inline-block">★ —</span>
+        <span id="ins-arch-tag" class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800/90 text-amber-200 border border-amber-500/30 inline-block truncate max-w-[160px]"></span>
+      </div>
+      <h2 id="ins-name" class="text-sm font-bold text-white mt-1 leading-snug"></h2>
+      <div id="ins-loc" class="text-[10px] text-slate-400 truncate"></div>
+    </div>
+    <button id="btn-close-inspector" type="button" class="text-slate-400 hover:text-white px-1.5 py-0.5 rounded-lg hover:bg-slate-800 text-xs shrink-0" aria-label="關閉詳情">✕</button>
+  </div>
+
+  <!-- Compact Separate KPI Cards: Market Share (%) vs Total Revenue (億元) -->
+  <div class="grid grid-cols-2 gap-1.5 text-xs">
+    <div class="bg-slate-900/80 rounded-lg p-2 border border-cyan-500/35">
+      <div id="ins-cur-yr-lbl" class="text-[9px] text-cyan-300/90 font-medium">2024 年市佔率</div>
+      <div id="ins-cur-share" class="text-base font-extrabold text-cyan-300 tabular-nums mt-0.5">—</div>
+      <div class="text-[9px] text-slate-400 mt-0.5 flex items-center justify-between gap-1">
+        <span>16→24</span>
+        <span id="ins-gr8" class="font-semibold tabular-nums text-emerald-400">—</span>
+      </div>
+    </div>
+    <div class="bg-slate-900/80 rounded-lg p-2 border border-amber-500/35">
+      <div id="ins-cur-rev-lbl" class="text-[9px] text-amber-300/90 font-medium">2024 年總營業額</div>
+      <div id="ins-cur-rev" class="text-base font-extrabold text-amber-300 tabular-nums mt-0.5">—</div>
+      <div class="text-[9px] text-slate-400 mt-0.5 flex items-center justify-between gap-1">
+        <span>16→24</span>
+        <span id="ins-gr8-rev" class="font-semibold tabular-nums text-emerald-400">—</span>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="flex items-center justify-between text-[10px] font-semibold text-slate-300 mb-1">
+      <span>2013–2024 演變</span>
+      <span class="flex items-center gap-1.5 text-[9px] font-normal">
+        <span class="flex items-center gap-1 text-cyan-300"><span class="w-2 h-0.5 bg-cyan-400 inline-block"></span>市佔%</span>
+        <span class="flex items-center gap-1 text-amber-300"><span class="w-2 h-0.5 bg-amber-400 inline-block"></span>營收億</span>
+      </span>
+    </div>
+    <div id="ins-sparkline" class="bg-slate-950/75 rounded-lg p-1.5 border border-slate-800"></div>
+  </div>
+
+  <div class="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] bg-slate-900/50 rounded-lg p-2 border border-slate-800/80">
+    <div class="flex justify-between"><span class="text-slate-400">健保點數</span><span id="ins-pts" class="font-semibold tabular-nums text-slate-100">—</span></div>
+    <div class="flex justify-between"><span class="text-slate-400">醫務利益</span><span id="ins-op" class="font-semibold tabular-nums text-slate-100">—</span></div>
+    <div class="flex justify-between"><span class="text-slate-400">整體結餘</span><span id="ins-net" class="font-semibold tabular-nums text-slate-100">—</span></div>
+    <div class="flex justify-between"><span class="text-slate-400">醫師/病床</span><span id="ins-cap" class="font-semibold tabular-nums text-slate-100">—</span></div>
+  </div>
+
+  <div id="ins-note" class="text-[10px] text-slate-300 leading-relaxed bg-slate-900/60 rounded-lg p-2 border-l-2 border-cyan-500"></div>
+</aside>
+
+<!-- Bottom Timeline & Camera Control Bar -->
+<footer class="fixed bottom-2.5 left-2.5 right-2.5 z-20 glass rounded-xl px-3 md:px-4 py-2 shadow-2xl flex flex-col gap-2">
+  <div class="flex items-center gap-1.5 md:gap-2.5">
+    <button id="btn-play" type="button" class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs flex items-center gap-1 shadow-lg shrink-0">
+      <span id="play-icon">▶</span><span id="play-label" class="hidden sm:inline">播放演變</span>
+    </button>
+
+    <button id="btn-prev-year" type="button" title="上一年" aria-label="上一年" class="pill-btn px-2 py-1 rounded-lg border border-slate-700 bg-slate-900/85 text-slate-200 hover:border-cyan-400 text-xs shrink-0">◀</button>
+
+    <div class="flex-1 min-w-[90px] flex items-center gap-2">
+      <input id="year-slider" type="range" min="2013" max="2024" step="1" value="2024" class="flex-1" aria-label="選擇年份">
+    </div>
+
+    <button id="btn-next-year" type="button" title="下一年" aria-label="下一年" class="pill-btn px-2 py-1 rounded-lg border border-slate-700 bg-slate-900/85 text-slate-200 hover:border-cyan-400 text-xs shrink-0">▶</button>
+
+    <div class="flex items-center gap-1 text-[10px] sm:text-[11px] shrink-0">
+      <span class="hidden sm:inline text-slate-400 mr-0.5">速度</span>
+      <button type="button" data-speed="0.5" class="speed-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300" title="超慢細看">0.5x</button>
+      <button type="button" data-speed="1" class="speed-btn pill-btn active px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300" title="預設慢速">1x</button>
+      <button type="button" data-speed="2" class="speed-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300" title="加速播放">2x</button>
+    </div>
+
+    <button id="btn-toggle-footer-extra" type="button" class="md:hidden pill-btn px-2 py-1 rounded-lg border border-slate-600 bg-slate-800/90 text-slate-200 text-[11px] shrink-0">節點/視角 ▾</button>
+  </div>
+
+  <!-- Direct Manual Year Picker Strip (Click any year 2013–2024 directly!) -->
+  <div id="year-picker-bar" class="flex items-center gap-1 overflow-x-auto custom-scroll pb-0.5">
+      <span class="text-[10px] text-slate-400 shrink-0 mr-0.5">年份：</span>
+      <button type="button" data-year="2013" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2013</button>
+      <button type="button" data-year="2014" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2014</button>
+      <button type="button" data-year="2015" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2015</button>
+      <button type="button" data-year="2016" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2016</button>
+      <button type="button" data-year="2017" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2017</button>
+      <button type="button" data-year="2018" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2018</button>
+      <button type="button" data-year="2019" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2019</button>
+      <button type="button" data-year="2020" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2020</button>
+      <button type="button" data-year="2021" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2021</button>
+      <button type="button" data-year="2022" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2022</button>
+      <button type="button" data-year="2023" class="year-pick-btn pill-btn px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2023</button>
+      <button type="button" data-year="2024" class="year-pick-btn pill-btn active px-1.5 sm:px-2 py-0.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-400 text-[10px] sm:text-[11px] tabular-nums shrink-0">2024</button>
+  </div>
+
+  <!-- Collapsible Secondary Row (Hidden on mobile by default, visible on desktop) -->
+  <div id="footer-extra" class="hidden md:flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/80 text-[11px]">
+    <div class="flex flex-wrap items-center gap-1">
+      <span class="text-slate-400 mr-1">關鍵節點：</span>
+      <button type="button" data-year="2013" class="mile-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">2013 財報元年</button>
+      <button type="button" data-year="2016" class="mile-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">2016 全母體基準</button>
+      <button type="button" data-year="2019" class="mile-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">2019 中醫大開幕</button>
+      <button type="button" data-year="2021" class="mile-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">2021 臺大新竹整併</button>
+      <button type="button" data-year="2023" class="mile-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">2023 馬偕兒童併入</button>
+      <button type="button" data-year="2024" class="mile-btn pill-btn active px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">2024 最新現況</button>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1">
+      <span class="text-slate-400 mr-1">視角：</span>
+      <button type="button" data-cam="overview" class="cam-btn pill-btn active px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">全區鳥瞰</button>
+      <button type="button" data-cam="taoyuan" class="cam-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">桃園走廊</button>
+      <button type="button" data-cam="hsinchu" class="cam-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">竹北－新竹</button>
+      <button type="button" data-cam="miaoli" class="cam-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">苗栗山海</button>
+      <button type="button" data-cam="topdown" class="cam-btn pill-btn px-2 py-0.5 rounded border border-slate-700 bg-slate-900/70 text-slate-300 hover:border-cyan-400">高空俯視</button>
+    </div>
+  </div>
+</footer>
+
+<!-- Floating High-Magnification Zoom Controls (helpful for dense Hsinchu / Zhubei cluster) -->
+<div class="fixed right-3 bottom-24 sm:bottom-28 z-20 flex flex-col gap-1.5">
+  <button id="btn-zoom-in" type="button" title="放大地圖" aria-label="放大地圖" class="glass w-9 h-9 rounded-lg text-white hover:border-cyan-400 font-bold text-lg flex items-center justify-center shadow-lg transition hover:bg-slate-800/90">+</button>
+  <button id="btn-zoom-out" type="button" title="縮小地圖" aria-label="縮小地圖" class="glass w-9 h-9 rounded-lg text-white hover:border-cyan-400 font-bold text-lg flex items-center justify-center shadow-lg transition hover:bg-slate-800/90">−</button>
+</div>
+
+<script>
+(function() {
+  "use strict";
+
+  // =========================================================================
+  // 1. VERIFIED HOSPITAL DATASET (2013-2024)
+  // - 2021年起，新竹臺大分院財報合併為單一醫院，統一呈現於經國路新竹院區 (0412040012)
+  // - 新竹馬偕與馬偕兒童於健保署112-113年財報有獨立帳務，各自呈現並於備註載明合計
+  // =========================================================================
+  const RAW_HOSPITALS = [
+    // --- 桃園市 (財報 19 主院，部桃已合併新屋) ---
+    { id:"1132070011", name:"林口長庚紀念醫院", short:"林口長庚", county:"桃園市", dist:"龜山區", tier:"醫學中心", cat:"醫學中心", lat:25.0612, lng:121.3684,
+      anchors:{2015:256.10, 2016:271.38, 2017:282.26, 2019:308.05, 2021:307.75, 2023:350.22, 2024:362.64},
+      pts24:280.31, op24:4.44, net24:37.26, docs24:1875, beds24:3476, landmark:true,
+      note:"全台單一院區龍頭，財報與健保點數依法合併台北長庚；2015年實測256.10億，2024年達362.64億。" },
+    { id:"0132010014", name:"衛福部桃園醫院（含新屋）", short:"部立桃園", county:"桃園市", dist:"桃園區", tier:"區域醫院", cat:"區域醫院", lat:24.9788, lng:121.2690,
+      anchors:{2010:26.30, 2016:44.12, 2017:46.96, 2019:59.36, 2021:63.71, 2023:76.25, 2024:81.25},
+      pts24:71.00, op24:2.33, net24:3.67, docs24:311, beds24:1300, landmark:true,
+      note:"2017年起財報合併新屋分院（2016年本院39.53億＋新屋推估4.59億＝44.12億）；2010年決算26.30億，14年成長逾2倍。" },
+    { id:"1532100049", name:"聯新國際醫院（原壢新）", short:"聯新國際", county:"桃園市", dist:"平鎮區", tier:"區域醫院", cat:"區域醫院", lat:24.9462, lng:121.2044,
+      anchors:{2016:32.23, 2017:32.01, 2019:39.23, 2021:43.81, 2023:48.90, 2024:50.03},
+      pts24:34.98, op24:3.75, net24:5.18, docs24:179, beds24:593, landmark:true,
+      note:"南桃園主力私立區域醫院，2019年由壢新更名為聯新國際，2024年正式跨越50億元大關。" },
+    { id:"1132071036", name:"桃園長庚紀念醫院", short:"桃園長庚", county:"桃園市", dist:"龜山區", tier:"地區醫院", cat:"財報地區", lat:25.0332, lng:121.3845,
+      anchors:{2016:31.46, 2017:33.39, 2019:37.22, 2021:35.90, 2023:44.82, 2024:48.11},
+      pts24:35.03, op24:6.79, net24:12.55, docs24:149, beds24:664, landmark:true,
+      note:"雖為地區醫院評鑑層級，2024年醫務利益6.79億、整體結餘12.55億，獲利居北區前段。" },
+    { id:"1532011154", name:"敏盛綜合醫院", short:"敏盛綜合", county:"桃園市", dist:"桃園區", tier:"區域醫院", cat:"區域醫院", lat:25.0169, lng:121.3016,
+      anchors:{2016:30.25, 2017:30.09, 2019:30.65, 2021:34.53, 2023:37.65, 2024:39.65},
+      pts24:25.72, op24:-1.07, net24:-0.09, docs24:108, beds24:637, landmark:true,
+      note:"桃園區老牌區域醫院，2024年營收近40億元，但醫務本業略微短絀（-1.07億）。" },
+    { id:"0532090029", name:"國軍桃園總醫院", short:"國軍桃園", county:"桃園市", dist:"龍潭區", tier:"區域醫院", cat:"區域醫院", lat:24.8780, lng:121.2294,
+      anchors:{2016:18.07, 2017:20.10, 2019:21.23, 2021:23.06, 2023:27.33, 2024:29.22},
+      pts24:23.46, op24:0.76, net24:0.90, docs24:153, beds24:675, landmark:true,
+      note:"龍潭地區核心軍醫院，8年穩健成長+61.7%，逼近30億規模。" },
+    { id:"1132010024", name:"天主教聖保祿醫院", short:"聖保祿", county:"桃園市", dist:"桃園區", tier:"區域醫院", cat:"區域醫院", lat:24.9824, lng:121.3183,
+      anchors:{2016:19.33, 2017:20.50, 2019:21.79, 2021:22.85, 2023:24.45, 2024:26.65},
+      pts24:21.37, op24:2.34, net24:2.10, docs24:98, beds24:411,
+      note:"桃園後站核心區域醫院，新院區籌建期間仍維持穩定醫務獲利。" },
+    { id:"0932020025", name:"天晟醫院", short:"天晟醫院", county:"桃園市", dist:"中壢區", tier:"區域醫院", cat:"區域醫院", lat:24.9616, lng:121.2244,
+      anchors:{2016:13.42, 2017:14.05, 2019:15.79, 2021:18.34, 2023:18.20, 2024:18.24},
+      pts24:11.94, op24:0.13, net24:0.04, docs24:65, beds24:340,
+      note:"中壢天成醫療體系核心區域醫院。" },
+    { id:"0632010014", name:"台北榮總桃園分院", short:"北榮桃園", county:"桃園市", dist:"桃園區", tier:"區域醫院", cat:"區域醫院", lat:25.0149, lng:121.3188,
+      anchors:{2016:11.48, 2017:12.73, 2019:11.83, 2021:12.29, 2023:13.69, 2024:14.63},
+      pts24:10.40, op24:-0.15, net24:0.25, docs24:42, beds24:531,
+      note:"公立區域醫院，結合榮民醫療與長照服務量能。" },
+    { id:"1532040066", name:"怡仁綜合醫院", short:"怡仁醫院", county:"桃園市", dist:"楊梅區", tier:"地區醫院", cat:"財報地區", lat:24.9163, lng:121.1476,
+      anchors:{2016:9.16, 2017:9.60, 2019:11.94, 2021:12.74, 2023:13.21, 2024:13.35},
+      pts24:9.56, op24:0.00, net24:0.13, docs24:46, beds24:258,
+      note:"楊梅地區主力地區醫院，營收穩站13億元。" },
+    { id:"1532040039", name:"天成醫院（楊梅）", short:"楊梅天成", county:"桃園市", dist:"楊梅區", tier:"地區醫院", cat:"財報地區", lat:24.9096, lng:121.1436,
+      anchors:{2016:7.57, 2017:7.55, 2019:8.08, 2021:8.29, 2023:9.57, 2024:9.95},
+      pts24:7.87, op24:0.26, net24:0.17, docs24:44, beds24:207,
+      note:"天成體系楊梅院區，2024年逼近10億大關。" },
+    { id:"0132010023", name:"衛福部桃園療養院", short:"桃園療養院", county:"桃園市", dist:"桃園區", tier:"區域醫院", cat:"區域醫院", lat:24.9792, lng:121.2742,
+      anchors:{2008:7.79, 2016:6.97, 2017:7.15, 2019:7.81, 2021:8.29, 2023:9.32, 2024:9.43},
+      pts24:9.95, op24:0.32, net24:0.67, docs24:39, beds24:626,
+      note:"精神專科教學醫院；2008年決算業務收入7.79億元，長期穩定成長。" },
+    { id:"0932020016", name:"宏其婦幼醫院", short:"宏其婦幼", county:"桃園市", dist:"中壢區", tier:"地區醫院", cat:"財報地區", lat:24.9597, lng:121.2196,
+      anchors:{2016:3.64, 2017:3.45, 2019:5.34, 2021:6.10, 2023:6.73, 2024:7.66},
+      pts24:3.04, op24:0.52, net24:0.47, docs24:19, beds24:96,
+      note:"高自費婦幼專科（2024營收/點數比達2.52倍）；2016–2017以12月點數×1.33推估。" },
+    { id:"1532021338", name:"中壢長榮醫院", short:"中壢長榮", county:"桃園市", dist:"中壢區", tier:"地區醫院", cat:"財報地區", lat:24.9518, lng:121.2266,
+      anchors:{2016:4.77, 2017:5.10, 2019:4.65, 2021:5.02, 2023:5.33, 2024:5.72},
+      pts24:5.12, op24:0.33, net24:0.34, docs24:20, beds24:155,
+      note:"2016–2017未達4億門檻以月申報推估；2019起列入官方財報。" },
+    { id:"0932020034", name:"新國民醫院（北醫體系）", short:"新國民醫院", county:"桃園市", dist:"中壢區", tier:"地區醫院", cat:"財報地區", lat:24.9571, lng:121.2229,
+      anchors:{2016:2.40, 2017:2.21, 2021:2.84, 2022:2.88, 2024:3.32},
+      pts24:2.41, op24:0.11, net24:0.01, docs24:14, beds24:64,
+      note:"2020年由臺北醫學大學承接經營，2024年首度跨過2億元門檻進入官方財報。" },
+    { id:"1532010120", name:"聯新桃新醫院", short:"聯新桃新", county:"桃園市", dist:"桃園區", tier:"地區醫院", cat:"財報地區", lat:24.9914, lng:121.3125,
+      anchors:{2016:3.14, 2017:3.12, 2019:3.12, 2021:3.03, 2023:3.17, 2024:3.23},
+      pts24:2.65, op24:0.44, net24:0.54, docs24:11, beds24:43,
+      note:"桃園市中心社區型地區醫院，營收長期平穩。" },
+    { id:"1532021365", name:"華揚醫院", short:"華揚醫院", county:"桃園市", dist:"中壢區", tier:"地區醫院", cat:"財報地區", lat:24.9612, lng:121.2316,
+      anchors:{2016:3.38, 2017:3.16, 2019:2.48, 2021:2.90, 2023:3.10, 2024:2.92},
+      pts24:2.77, op24:-0.09, net24:-0.07, docs24:16, beds24:103,
+      note:"中壢地區醫院，維持約3億元規模。" },
+    { id:"1532091081", name:"龍潭敏盛醫院", short:"龍潭敏盛", county:"桃園市", dist:"龍潭區", tier:"地區醫院", cat:"財報地區", lat:24.8648, lng:121.2156,
+      anchors:{2016:3.15, 2017:3.01, 2019:3.06, 2021:3.21, 2023:2.78, 2024:2.88},
+      pts24:2.84, op24:-0.07, net24:0.01, docs24:14, beds24:98,
+      note:"敏盛體系龍潭分院，近年規模略為收斂。" },
+    { id:"1532101091", name:"陽明醫院（平鎮）", short:"平鎮陽明", county:"桃園市", dist:"平鎮區", tier:"地區醫院", cat:"財報地區", lat:24.9410, lng:121.2130,
+      anchors:{2016:2.56, 2017:2.70, 2019:2.50, 2021:2.53, 2023:2.47, 2024:2.57},
+      pts24:2.63, op24:-0.06, net24:-0.02, docs24:9, beds24:132,
+      note:"平鎮區慢性與社區照護型地區醫院。" },
+
+    // --- 新竹市 (財報 6家；新竹臺大自2021起合併全體系財報呈現於經國路) ---
+    { id:"0412040012", name:"臺大醫院新竹臺大分院（經國路總院）", short:"新竹臺大", county:"新竹市", dist:"北區經國路", tier:"醫學中心", cat:"醫學中心", lat:24.8172, lng:120.9826,
+      anchors:{2016:39.89, 2017:43.71, 2019:50.97, 2021:69.22, 2023:84.80, 2024:92.14},
+      pts24:74.72, op24:-3.09, net24:1.19, docs24:444, beds24:1514, landmark:true,
+      note:"2021年起官方財報整合新竹醫院與生醫醫院（含原竹東），本模型自2021年起統一以經國路院區單一模型呈現官方合併營收（2021: 69.22億 → 2024: 92.14億），2024年升格醫學中心。" },
+    { id:"1112010519", name:"新竹馬偕紀念醫院（含馬偕兒童）", short:"新竹馬偕", county:"新竹市", dist:"東區光復路", tier:"區域醫院", cat:"區域醫院", lat:24.8002, lng:120.9912,
+      anchors:{2016:37.09, 2017:41.58, 2019:50.44, 2021:52.62, 2023:61.12, 2024:64.92},
+      pts24:47.08, op24:6.15, net24:5.54, docs24:218, beds24:721, landmark:true,
+      note:"本模型將光復路新竹馬偕（2024: 50.31億）與馬偕兒童醫院（2024: 14.61億）合併為單一馬偕體系呈現，2023年起合計 61.12 億 → 2024 年 64.92 億元。" },
+    { id:"1112010528", name:"新竹國泰綜合醫院", short:"新竹國泰", county:"新竹市", dist:"東區", tier:"地區醫院", cat:"財報地區", lat:24.7995, lng:120.9647,
+      anchors:{2016:15.64, 2017:16.69, 2019:17.80, 2021:19.08, 2023:21.83, 2024:20.51},
+      pts24:14.80, op24:0.54, net24:1.02, docs24:54, beds24:337,
+      note:"地區醫院評鑑層級，年營收穩居20億元級距。" },
+    { id:"0512040014", name:"國軍桃園總醫院新竹分院", short:"國軍新竹", county:"新竹市", dist:"北區", tier:"地區醫院", cat:"財報地區", lat:24.8127, lng:120.9612,
+      anchors:{2016:6.11, 2017:6.49, 2019:7.45, 2021:7.71, 2023:8.89, 2024:8.68},
+      pts24:7.45, op24:0.13, net24:0.21, docs24:38, beds24:287,
+      note:"新竹市北區軍醫院，8年穩步成長+42.1%。" },
+    { id:"1512011185", name:"南門綜合醫院", short:"南門醫院", county:"新竹市", dist:"東區", tier:"地區醫院", cat:"財報地區", lat:24.8018, lng:120.9708,
+      anchors:{2016:5.76, 2017:5.95, 2019:6.19, 2021:6.93, 2023:7.72, 2024:7.74},
+      pts24:5.49, op24:0.02, net24:0.01, docs24:45, beds24:106,
+      note:"新竹市中心老牌地區醫院，規模穩健擴張。" },
+
+    // --- 新竹縣 (財報 4現役 + 1整併原臺大竹東；臺大生醫2021起合併至經國路新竹臺大) ---
+    { id:"1333050017", name:"中國醫藥大學新竹附設醫院", short:"中醫大新竹", county:"新竹縣", dist:"竹北市", tier:"地區醫院", cat:"財報地區", lat:24.8240, lng:121.0020,
+      openYear:2019,
+      anchors:{2019:13.45, 2021:30.53, 2023:41.42, 2024:43.67},
+      pts24:31.85, op24:3.38, net24:4.31, docs24:143, beds24:627, landmark:true,
+      note:"2018年12月開幕，6年間從零躍升至43.67億元（2024市占3.88%），為桃竹苗增速最快醫院。" },
+    { id:"0933050018", name:"東元綜合醫院", short:"東元醫院", county:"新竹縣", dist:"竹北市", tier:"區域醫院", cat:"區域醫院", lat:24.8286, lng:121.0128,
+      anchors:{2016:17.89, 2017:19.28, 2019:18.77, 2021:21.60, 2023:22.97, 2024:23.94},
+      pts24:16.16, op24:0.27, net24:0.07, docs24:81, beds24:413, landmark:true,
+      note:"竹北在地唯一區域醫院，在中醫大進駐後仍維持正成長。" },
+    { id:"0633030010", name:"台北榮總新竹分院", short:"北榮新竹", county:"新竹縣", dist:"竹東鎮", tier:"地區醫院", cat:"財報地區", lat:24.7367, lng:121.0970,
+      anchors:{2016:7.04, 2017:7.80, 2019:9.43, 2021:11.24, 2023:11.05, 2024:11.43},
+      pts24:10.17, op24:-0.07, net24:0.35, docs24:46, beds24:448,
+      note:"竹東與溪南地區核心公立醫院，8年成長+62.4%。" },
+    { id:"1133060019", name:"天主教仁慈醫院（湖口）", short:"湖口仁慈", county:"新竹縣", dist:"湖口鄉", tier:"地區醫院", cat:"財報地區", lat:24.8998, lng:121.0442,
+      anchors:{2016:6.82, 2017:7.27, 2019:7.65, 2021:8.30, 2023:8.93, 2024:8.80},
+      pts24:6.98, op24:0.08, net24:0.21, docs24:28, beds24:337,
+      note:"湖口、新豐工業區周邊重要醫療據點。" },
+    { id:"0433030016", name:"原臺大醫院竹東分院（2021併入新竹臺大）", short:"原臺大竹東", county:"新竹縣", dist:"竹東鎮", tier:"已整併", cat:"財報地區", lat:24.7383, lng:121.0847,
+      exitYear:2021,
+      anchors:{2016:5.74, 2017:5.78, 2019:6.73},
+      pts24:null, op24:null, net24:null, docs24:null, beds24:null,
+      note:"2021年起整併入新竹臺大分院合併財報，統一計入經國路新竹臺大分院。" },
+
+    // --- 苗栗縣 (財報 6家) ---
+    { id:"1135050020", name:"為恭紀念醫院", short:"為恭醫院", county:"苗栗縣", dist:"頭份市", tier:"區域醫院", cat:"區域醫院", lat:24.6852, lng:120.9038,
+      anchors:{2016:19.37, 2017:20.36, 2019:22.10, 2021:23.30, 2023:27.01, 2024:29.18},
+      pts24:23.78, op24:2.26, net24:2.31, docs24:83, beds24:872, landmark:true,
+      note:"苗栗頭份竹南核心區域醫院，2022起與中國醫藥大學策略聯盟，獲利大幅成長。" },
+    { id:"1535010051", name:"大千綜合醫院", short:"大千醫院", county:"苗栗縣", dist:"苗栗市", tier:"地區醫院", cat:"財報地區", lat:24.5582, lng:120.8226,
+      anchors:{2016:17.55, 2017:20.06, 2019:22.14, 2021:23.90, 2023:24.64, 2024:25.73},
+      pts24:24.26, op24:-0.19, net24:0.04, docs24:90, beds24:479, landmark:true,
+      note:"苗栗市重度級急救責任醫院，健保申報點數居全縣最高。" },
+    { id:"0135010016", name:"衛福部苗栗醫院", short:"部立苗栗", county:"苗栗縣", dist:"苗栗市", tier:"區域醫院", cat:"區域醫院", lat:24.5678, lng:120.8256,
+      anchors:{2016:9.63, 2017:9.99, 2019:11.49, 2021:11.97, 2023:12.67, 2024:13.33},
+      pts24:11.33, op24:0.46, net24:0.66, docs24:55, beds24:405, landmark:true,
+      note:"苗栗縣唯一公立區域醫院，8年穩健成長+38.4%。" },
+    { id:"0935020027", name:"苑裡李綜合醫院", short:"苑裡李綜合", county:"苗栗縣", dist:"苑裡鎮", tier:"地區醫院", cat:"財報地區", lat:24.4426, lng:120.6546,
+      anchors:{2016:5.20, 2017:5.40, 2019:5.38, 2021:5.69, 2023:5.48, 2024:5.83},
+      pts24:5.01, op24:0.05, net24:0.01, docs24:17, beds24:234,
+      note:"苗栗海線南端主力醫院，服務苑裡、通霄地區。" },
+    { id:"0935010012", name:"梓榮弘大醫院", short:"弘大醫院", county:"苗栗縣", dist:"苗栗市", tier:"地區醫院", cat:"財報地區", lat:24.5612, lng:120.8160,
+      anchors:{2016:3.19, 2017:3.29, 2019:3.08, 2021:3.48, 2023:3.57, 2024:3.61},
+      pts24:2.43, op24:0.18, net24:0.12, docs24:14, beds24:86,
+      note:"骨科專長地區醫院，營收穩步增長。" },
+    { id:"1535051178", name:"重光醫院", short:"重光醫院", county:"苗栗縣", dist:"頭份市", tier:"地區醫院", cat:"財報地區", lat:24.6856, lng:120.9101,
+      anchors:{2016:2.61, 2017:2.41, 2019:2.96, 2021:2.75, 2023:3.22, 2024:3.20},
+      pts24:2.61, op24:-0.01, net24:0.01, docs24:13, beds24:150,
+      note:"頭份地區醫院，近年營收突破3億元。" },
+
+    // --- 1至2.75億地區醫院（健保申報×1.33推估，18現役 + 2歷史退場） ---
+    { id:"S01", name:"居善醫院", short:"居善醫院", county:"桃園市", dist:"大園區", tier:"地區醫院(推估)", cat:"推估地區", lat:25.0560, lng:121.2015,
+      anchors:{2016:2.50, 2017:2.49, 2021:2.73, 2022:2.76, 2023:2.75, 2024:2.75},
+      note:"大園區精神專科醫院，以12月健保點數×12×1.33推估約2.75億元。" },
+    { id:"S02", name:"大千南勢醫院", short:"大千南勢", county:"苗栗縣", dist:"苗栗市", tier:"地區醫院(推估)", cat:"推估地區", lat:24.5390, lng:120.8050,
+      openYear:2017,
+      anchors:{2017:2.26, 2021:2.72, 2022:2.16, 2023:2.54, 2024:2.70},
+      note:"大千體系精神專科醫院，2017年啟用後迅速站上2.7億推估規模。" },
+    { id:"S03", name:"大安醫院", short:"竹北大安", county:"新竹縣", dist:"竹北市", tier:"地區醫院(推估)", cat:"推估地區", lat:24.8375, lng:121.0045,
+      anchors:{2016:1.83, 2017:1.94, 2021:1.75, 2022:2.24, 2023:2.12, 2024:2.53},
+      note:"受惠竹北人口紅利，8年推估規模成長+38.4%。" },
+    { id:"S04", name:"桃園秉坤婦幼醫院", short:"桃園秉坤", county:"桃園市", dist:"桃園區", tier:"地區醫院(推估)", cat:"推估地區", lat:25.0020, lng:121.2980,
+      openYear:2022,
+      anchors:{2022:1.30, 2023:1.84, 2024:2.51},
+      note:"2022年新設桃園院區，兩年內申報近倍增；實際含自費產科營收更高。" },
+    { id:"S05", name:"秉坤婦幼醫院（平鎮）", short:"平鎮秉坤", county:"桃園市", dist:"平鎮區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9480, lng:121.2160,
+      anchors:{2016:2.61, 2017:2.63, 2021:2.52, 2022:2.04, 2023:2.13, 2024:2.09},
+      note:"與桃園秉坤雙院2024合計推估達4.60億元（不含大量自費產科）。" },
+    { id:"S06", name:"長慎醫院", short:"長慎醫院", county:"桃園市", dist:"中壢區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9560, lng:121.2120,
+      anchors:{2016:0.85, 2017:0.95, 2021:1.26, 2022:1.30, 2023:1.51, 2024:1.80},
+      note:"中壢地區轉型成功社區醫院，8年申報倍增（+113.1%）。" },
+    { id:"S07", name:"竹北新仁醫院", short:"竹北新仁", county:"新竹縣", dist:"竹北市", tier:"地區醫院(推估)", cat:"推估地區", lat:24.8388, lng:121.0088,
+      anchors:{2016:1.92, 2017:2.03, 2021:1.85, 2022:1.98, 2024:1.76},
+      note:"2023年12月適逢社團法人換照空窗，2024年恢復正常申報。" },
+    { id:"S08", name:"宋俊宏婦幼醫院", short:"宋俊宏婦幼", county:"桃園市", dist:"平鎮區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9360, lng:121.2090,
+      anchors:{2016:1.98, 2017:2.10, 2021:1.58, 2022:1.54, 2023:1.49, 2024:1.70},
+      note:"平鎮婦幼專科醫院，2024年回升至1.70億推估水準。" },
+    { id:"S09", name:"通霄光田醫院", short:"通霄光田", county:"苗栗縣", dist:"通霄鎮", tier:"地區醫院(推估)", cat:"推估地區", lat:24.4895, lng:120.6795,
+      anchors:{2016:1.16, 2017:1.21, 2021:1.41, 2022:1.39, 2023:1.41, 2024:1.65},
+      note:"苗栗海線重要社區醫院，8年穩步成長+42.4%。" },
+    { id:"S10", name:"新永和醫院", short:"新永和", county:"桃園市", dist:"平鎮區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9380, lng:121.2210,
+      anchors:{2016:1.41, 2017:1.30, 2021:1.46, 2022:1.41, 2023:1.47, 2024:1.58},
+      note:"平鎮地區醫院，營運長期平穩。" },
+    { id:"S11", name:"德仁醫院", short:"德仁醫院", county:"桃園市", dist:"桃園區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9960, lng:121.3180,
+      anchors:{2016:1.79, 2017:1.82, 2021:1.41, 2022:2.11, 2023:1.81, 2024:1.54},
+      note:"桃園區社區型地區醫院。" },
+    { id:"S12", name:"培靈關西醫院", short:"培靈關西", county:"新竹縣", dist:"關西鎮", tier:"地區醫院(推估)", cat:"推估地區", lat:24.7920, lng:121.1765,
+      anchors:{2016:1.45, 2017:1.26, 2021:1.72, 2022:1.73, 2023:1.52, 2024:1.52},
+      note:"新竹縣關西鎮精神專科醫院。" },
+    { id:"S13", name:"大園敏盛醫院", short:"大園敏盛", county:"桃園市", dist:"大園區", tier:"地區醫院(推估)", cat:"推估地區", lat:25.0630, lng:121.1960,
+      anchors:{2016:1.44, 2017:1.31, 2021:1.37, 2022:1.37, 2023:1.33, 2024:1.41},
+      note:"敏盛體系大園分院，規模穩定。" },
+    { id:"S14", name:"大順醫院", short:"大順醫院", county:"苗栗縣", dist:"苗栗市", tier:"地區醫院(推估)", cat:"推估地區", lat:24.5520, lng:120.8170,
+      anchors:{2016:1.02, 2017:1.01, 2021:1.18, 2022:1.23, 2023:1.15, 2024:1.34},
+      note:"苗栗市地區醫院，8年成長+31.0%。" },
+    { id:"S15", name:"中美醫院", short:"中美醫院", county:"桃園市", dist:"中壢區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9555, lng:121.2295,
+      anchors:{2016:0.61, 2017:0.93, 2021:1.41, 2022:1.41, 2023:1.33, 2024:1.26},
+      note:"2016年僅0.61億推估，2021年起翻倍跨越億元門檻。" },
+    { id:"S16", name:"振生醫院", short:"振生醫院", county:"桃園市", dist:"桃園區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9910, lng:121.3040,
+      anchors:{2016:1.04, 2017:1.26, 2021:1.31, 2022:1.24, 2023:1.01, 2024:1.11},
+      note:"桃園區地區醫院，規模維持在1.1億水準。" },
+    { id:"S17", name:"慈祐醫院（邊界）", short:"慈祐醫院", county:"苗栗縣", dist:"竹南鎮", tier:"地區醫院(推估)", cat:"推估地區", lat:24.6870, lng:120.8780,
+      anchors:{2016:1.17, 2017:1.07, 2021:0.96, 2022:0.98, 2023:1.09, 2024:0.99},
+      note:"竹南鎮地區醫院，2024年含交付處方推估約1.01億元。" },
+    { id:"S18", name:"大明醫院（邊界）", short:"大明醫院", county:"桃園市", dist:"龜山區", tier:"地區醫院(推估)", cat:"推估地區", lat:24.9935, lng:121.3380,
+      anchors:{2016:0.48, 2017:0.46, 2021:0.98, 2022:0.99, 2023:1.04, 2024:0.99},
+      note:"龜山區地區醫院，2021起翻倍站上1億元邊界（2024含交付約1.00億）。" },
+    { id:"S19", name:"懷寧醫院（2022退場）", short:"懷寧(退場)", county:"桃園市", dist:"中壢區", tier:"歷史退場", cat:"推估地區", lat:24.9485, lng:121.2310,
+      exitYear:2023,
+      anchors:{2016:0.92, 2017:1.06, 2021:1.60, 2022:0.41},
+      note:"2021年推估高達1.60億元，2022年後停業退場。" },
+    { id:"S20", name:"崇仁醫院（2023退場）", short:"崇仁(退場)", county:"苗栗縣", dist:"竹南鎮", tier:"歷史退場", cat:"推估地區", lat:24.6820, lng:120.8820,
+      exitYear:2023,
+      anchors:{2016:0.89, 2017:0.92, 2021:1.18, 2022:1.07},
+      note:"2021–2022年推估逾億元，2023年停業退場。" }
+  ];
+
+  const YEARS = [2013,2014,2015,2016,2017,2018,2019,2020,2021,2022,2023,2024];
+  const OFFICIAL_YEARS = new Set([2016,2017,2019,2021,2023,2024]);
+
+
+  // Verified Google Maps ratings & review counts (fetched live)
+  const GMAPS_RATINGS = {
+    "1132070011": { r: 3.4, n: 3707 }, // 林口長庚
+    "0132010014": { r: 3.5, n: 3262 }, // 部立桃園
+    "1532100049": { r: 3.7, n: 4658 }, // 聯新國際
+    "1132071036": { r: 3.7, n: 1160 }, // 桃園長庚
+    "1532011154": { r: 3.1, n: 2594 }, // 敏盛綜合
+    "0532090029": { r: 2.8, n: 1144 }, // 國軍桃園
+    "1132010024": { r: 3.1, n: 1479 }, // 聖保祿
+    "0932020025": { r: 3.6, n: 2735 }, // 天晟醫院
+    "0632010014": { r: 3.0, n: 784  }, // 北榮桃園
+    "1532040066": { r: 3.1, n: 504  }, // 怡仁醫院
+    "1532040039": { r: 3.3, n: 1071 }, // 楊梅天成
+    "0132010023": { r: 3.2, n: 282  }, // 桃園療養院
+    "0932020016": { r: 4.7, n: 5388 }, // 宏其婦幼
+    "1532021338": { r: 3.0, n: 798  }, // 中壢長榮
+    "0932020034": { r: 3.9, n: 421  }, // 新國民醫院
+    "1532010120": { r: 3.4, n: 302  }, // 聯新桃新
+    "1532021365": { r: 3.8, n: 750  }, // 華揚醫院
+    "1532091081": { r: 3.6, n: 197  }, // 龍潭敏盛
+    "1532101091": { r: 2.7, n: 153  }, // 平鎮陽明
+    "0412040012": { r: 3.0, n: 1327 }, // 新竹臺大（經國路）
+    "1112010519": { r: 3.0, n: 2034 }, // 新竹馬偕（含馬偕兒童）
+    "1112010528": { r: 3.9, n: 1602 }, // 新竹國泰
+    "0512040014": { r: 3.0, n: 548  }, // 國軍新竹
+    "1512011185": { r: 3.9, n: 718  }, // 南門醫院
+    "1333050017": { r: 3.3, n: 3011 }, // 中醫大新竹
+    "0933050018": { r: 4.0, n: 2276 }, // 東元醫院
+    "0633030010": { r: 2.9, n: 423  }, // 北榮新竹
+    "1133060019": { r: 2.6, n: 573  }, // 湖口仁慈
+    "0433030016": { r: null, n: 0   }, // 原臺大竹東（已整併）
+    "1135050020": { r: 3.1, n: 1163 }, // 為恭醫院
+    "1535010051": { r: 4.0, n: 1641 }, // 大千醫院
+    "0135010016": { r: 2.9, n: 406  }, // 部立苗栗
+    "0935020027": { r: 3.1, n: 263  }, // 苑裡李綜合
+    "0935010012": { r: 3.0, n: 203  }, // 弘大醫院
+    "1535051178": { r: 2.5, n: 216  }, // 重光醫院
+    "S01":        { r: 3.6, n: 64   }, // 居善醫院
+    "S02":        { r: 3.3, n: 38   }, // 大千南勢
+    "S03":        { r: 3.9, n: 391  }, // 竹北大安
+    "S04":        { r: 4.7, n: 3312 }, // 桃園秉坤
+    "S05":        { r: 4.7, n: 3371 }, // 平鎮秉坤
+    "S06":        { r: 4.0, n: 370  }, // 長慎醫院
+    "S07":        { r: 3.4, n: 446  }, // 竹北新仁
+    "S08":        { r: 4.5, n: 2531 }, // 宋俊宏婦幼
+    "S09":        { r: 2.4, n: 116  }, // 通霄光田
+    "S10":        { r: 3.0, n: 103  }, // 新永和
+    "S11":        { r: 3.6, n: 886  }, // 德仁醫院
+    "S12":        { r: 3.4, n: 26   }, // 培靈關西
+    "S13":        { r: 3.4, n: 291  }, // 大園敏盛
+    "S14":        { r: 3.5, n: 62   }, // 大順醫院
+    "S15":        { r: 3.1, n: 528  }, // 中美醫院
+    "S16":        { r: 2.2, n: 243  }, // 振生醫院
+    "S17":        { r: 2.5, n: 141  }, // 慈祐醫院
+    "S18":        { r: 4.2, n: 282  }, // 大明醫院
+    "S19":        { r: null, n: 0   }, // 懷寧(退場)
+    "S20":        { r: null, n: 0   }  // 崇仁(退場)
+  };
+
+  function getRatingStyle(r) {
+    if (r === null || r === undefined) {
+      return {
+        tierLabel: "歷史/無評分",
+        wall: 0xe2e8f0, trim: 0x64748b, roof: 0x94a3b8, cross: 0x475569,
+        emissive: 0x334155, accent: 0x94a3b8,
+        badgeCls: "bg-slate-800 text-slate-300 border-slate-600"
+      };
+    }
+    if (r >= 4.0) {
+      return {
+        tierLabel: "≥ 4.0 綠",
+        wall: 0x34d399, trim: 0x047857, roof: 0x10b981, cross: 0x047857,
+        emissive: 0x059669, accent: 0x34d399,
+        badgeCls: "bg-emerald-950/90 text-emerald-300 border-emerald-500/60"
+      };
+    }
+    if (r >= 3.5) {
+      return {
+        tierLabel: "3.5–3.99 藍",
+        wall: 0x38bdf8, trim: 0x0369a1, roof: 0x0ea5e9, cross: 0x0369a1,
+        emissive: 0x0284c7, accent: 0x38bdf8,
+        badgeCls: "bg-sky-950/90 text-sky-300 border-sky-500/60"
+      };
+    }
+    if (r >= 3.0) {
+      return {
+        tierLabel: "3.0–3.49 黃",
+        wall: 0xfacc15, trim: 0xb45309, roof: 0xfde047, cross: 0xb45309,
+        emissive: 0xca8a04, accent: 0xfacc15,
+        badgeCls: "bg-amber-950/90 text-amber-300 border-amber-500/60"
+      };
+    }
+    return {
+      tierLabel: "< 3.0 紅",
+      wall: 0xf87171, trim: 0xb91c1c, roof: 0xef4444, cross: 0xb91c1c,
+      emissive: 0xdc2626, accent: 0xf87171,
+      badgeCls: "bg-red-950/90 text-red-300 border-red-500/60"
+    };
+  }
+
+  const HOSPITALS = RAW_HOSPITALS.map(h => {
+    const series = {};
+    const anchorYears = Object.keys(h.anchors).map(Number).sort((a,b) => a - b);
+    const minY = anchorYears[0];
+    const maxY = anchorYears[anchorYears.length - 1];
+    let preCagr = 0.038;
+    if (h.anchors[2016] && h.anchors[2019] && h.anchors[2016] > 0) {
+      const r = Math.pow(h.anchors[2019] / h.anchors[2016], 1/3) - 1;
+      preCagr = Math.max(-0.02, Math.min(0.06, r));
+    }
+    for (const yr of YEARS) {
+      if (h.openYear && yr < h.openYear) {
+        series[yr] = 0;
+      } else if (h.exitYear && yr >= h.exitYear) {
+        series[yr] = 0;
+      } else if (h.anchors[yr] !== undefined) {
+        series[yr] = h.anchors[yr];
+      } else if (yr < minY) {
+        series[yr] = Math.max(0.2, +(h.anchors[minY] / Math.pow(1 + preCagr, minY - yr)).toFixed(2));
+      } else if (yr > maxY) {
+        series[yr] = h.anchors[maxY];
+      } else {
+        let lo = minY, hi = maxY;
+        for (const ay of anchorYears) {
+          if (ay <= yr) lo = ay;
+          if (ay >= yr) { hi = ay; break; }
+        }
+        const t = (yr - lo) / (hi - lo);
+        series[yr] = +(h.anchors[lo] + (h.anchors[hi] - h.anchors[lo]) * t).toFixed(2);
+      }
+    }
+    const gm = GMAPS_RATINGS[h.id] || { r: null, n: 0 };
+    return Object.assign({}, h, { series, rating: gm.r, ratingCount: gm.n });
+  });
+
+  // Compute regional denominator for any year (optionally excluding Linkou Chang Gung when toggled off)
+  function getRegionTotal(yr, includeLCG) {
+    return HOSPITALS.reduce((acc, h) => {
+      if (!includeLCG && h.id === "1132070011") return acc;
+      return acc + (h.series[yr] || 0);
+    }, 0);
+  }
+
+  function getShare(h, yr, includeLCG) {
+    const tot = getRegionTotal(yr, includeLCG);
+    const rev = h.series[yr] || 0;
+    if (tot <= 0 || rev <= 0) return 0;
+    return rev / tot;
+  }
+
+  // =========================================================================
+  // 2. GEO PROJECTION & FALLBACK COUNTY POLYGONS
+  // =========================================================================
+  const CENTER_LNG = 121.05;
+  const CENTER_LAT = 24.75;
+  const COS_LAT = Math.cos(CENTER_LAT * Math.PI / 180);
+  const MAP_SCALE = 360;
+
+  function project(lng, lat) {
+    return {
+      x: (lng - CENTER_LNG) * COS_LAT * MAP_SCALE,
+      z: -(lat - CENTER_LAT) * MAP_SCALE
+    };
+  }
+
+  const FALLBACK_COUNTIES = {
+    "桃園市": [[121.01,24.98],[121.14,25.08],[121.29,25.12],[121.40,25.07],[121.48,24.85],[121.39,24.67],[121.25,24.72],[121.18,24.83],[121.05,24.92],[121.01,24.98]],
+    "新竹市": [[120.91,24.85],[120.98,24.85],[121.02,24.79],[120.96,24.73],[120.89,24.74],[120.91,24.85]],
+    "新竹縣": [[120.95,24.94],[121.05,24.92],[121.18,24.83],[121.25,24.72],[121.37,24.66],[121.31,24.47],[121.12,24.51],[121.02,24.63],[120.96,24.73],[121.02,24.79],[120.98,24.85],[120.95,24.94]],
+    "苗栗縣": [[120.89,24.74],[120.96,24.73],[121.02,24.63],[121.12,24.51],[121.22,24.44],[121.05,24.30],[120.78,24.33],[120.63,24.40],[120.66,24.51],[120.78,24.64],[120.89,24.74]]
+  };
+
+  // =========================================================================
+  // 3. THREE.JS SCENE, CAMERA, LIGHTING & ORBIT/PAN/ZOOM CONTROLLER
+  // =========================================================================
+  const container = document.getElementById("canvas-container");
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x070d19);
+  scene.fog = new THREE.FogExp2(0x070d19, 0.00105);
+
+  const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.4, 2400);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 1.18);
+  scene.add(hemiLight);
+
+  const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.25);
+  dirLight.position.set(190, 320, 160);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.width = 2048;
+  dirLight.shadow.mapSize.height = 2048;
+  dirLight.shadow.camera.near = 20;
+  dirLight.shadow.camera.far = 960;
+  dirLight.shadow.camera.left = -350;
+  dirLight.shadow.camera.right = 350;
+  dirLight.shadow.camera.top = 350;
+  dirLight.shadow.camera.bottom = -350;
+  scene.add(dirLight);
+
+  const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.45);
+  rimLight.position.set(-220, 150, -190);
+  scene.add(rimLight);
+
+  const oceanGeo = new THREE.PlaneGeometry(1800, 1800);
+  const oceanMat = new THREE.MeshStandardMaterial({ color: 0x06101f, roughness: 0.9, metalness: 0.1 });
+  const ocean = new THREE.Mesh(oceanGeo, oceanMat);
+  ocean.rotation.x = -Math.PI / 2;
+  ocean.position.y = -0.05;
+  ocean.receiveShadow = true;
+  scene.add(ocean);
+
+  const gridHelper = new THREE.GridHelper(1200, 100, 0x1e293b, 0x0f172a);
+  gridHelper.position.y = -0.02;
+  scene.add(gridHelper);
+
+  const camState = {
+    target: new THREE.Vector3(15.0, 0, -10.0),
+    desiredTarget: new THREE.Vector3(15.0, 0, -10.0),
+    theta: -0.38,
+    desiredTheta: -0.38,
+    phi: 0.94,
+    desiredPhi: 0.94,
+    radius: window.innerWidth < 768 ? 410 : 330,
+    desiredRadius: window.innerWidth < 768 ? 410 : 330
+  };
+
+  const CAM_PRESETS = {
+    overview: { tx: 15.0,  tz: -10.0, theta: -0.38, phi: 0.94, radius: window.innerWidth < 768 ? 410 : 330 },
+    taoyuan:  { tx: 75.0,  tz: -82.0, theta: -0.45, phi: 0.88, radius: 145 },
+    hsinchu:  { tx: -16.0, tz: -22.0, theta: -0.26, phi: 0.78, radius: 60 },
+    miaoli:   { tx: -75.0, tz: 65.0,  theta: -0.32, phi: 0.88, radius: 155 },
+    topdown:  { tx: 5.0,   tz: -15.0, theta: 0.0,   phi: 0.18, radius: 360 }
+  };
+
+  function setCameraPreset(key) {
+    const p = CAM_PRESETS[key];
+    if (!p) return;
+    camState.desiredTarget.set(p.tx, 0, p.tz);
+    camState.desiredTheta = p.theta;
+    camState.desiredPhi = p.phi;
+    camState.desiredRadius = p.radius;
+  }
+
+  function flyToHospital(h) {
+    const pos = project(h.lng, h.lat);
+    camState.desiredTarget.set(pos.x, 1.5, pos.z);
+    // Preserve current zoom if already zoomed in; only gently bring closer if very far away
+    if (camState.desiredRadius > 80) {
+      camState.desiredRadius = 65;
+    }
+  }
+
+  // Pointer & Touch Pinch controls
+  let isDragging = false;
+  let dragMode = "orbit";
+  let lastX = 0, lastY = 0;
+  let downX = 0, downY = 0;
+  const activePointers = new Map();
+  let lastPinchDist = 0;
+
+  renderer.domElement.addEventListener("contextmenu", e => e.preventDefault());
+  renderer.domElement.addEventListener("pointerdown", e => {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 1) {
+      isDragging = true;
+      dragMode = (e.button === 2 || e.shiftKey) ? "pan" : "orbit";
+      lastX = downX = e.clientX;
+      lastY = downY = e.clientY;
+    } else if (activePointers.size === 2) {
+      isDragging = false;
+      const pts = Array.from(activePointers.values());
+      lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+  });
+  window.addEventListener("pointermove", e => {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.size === 2) {
+      const pts = Array.from(activePointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (lastPinchDist > 0) {
+        const factor = lastPinchDist / Math.max(10, dist);
+        camState.desiredRadius = Math.max(8, Math.min(680, camState.desiredRadius * factor));
+      }
+      lastPinchDist = dist;
+      return;
+    }
+    if (isDragging) {
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (dragMode === "orbit") {
+        camState.desiredTheta -= dx * 0.0065;
+        camState.desiredPhi = Math.max(0.14, Math.min(1.42, camState.desiredPhi - dy * 0.0055));
+      } else {
+        const panScale = camState.radius * 0.0016;
+        const sinT = Math.sin(camState.theta), cosT = Math.cos(camState.theta);
+        camState.desiredTarget.x -= (dx * cosT + dy * sinT) * panScale;
+        camState.desiredTarget.z -= (-dx * sinT + dy * cosT) * panScale;
+      }
+    }
+    if (e.pointerType === "mouse") {
+      updateHover(e.clientX, e.clientY);
+    }
+  });
+  window.addEventListener("pointerup", e => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) lastPinchDist = 0;
+    if (isDragging) {
+      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+      isDragging = false;
+      if (moved < 6) {
+        handleCanvasClick(e.clientX, e.clientY);
+      }
+    }
+  });
+  window.addEventListener("pointercancel", e => {
+    activePointers.delete(e.pointerId);
+    isDragging = false;
+    lastPinchDist = 0;
+  });
+  renderer.domElement.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.1 : 0.91;
+    camState.desiredRadius = Math.max(8, Math.min(680, camState.desiredRadius * factor));
+  }, { passive: false });
+
+  // =========================================================================
+  // 4. 3D MAP TERRAIN BUILDER (REAL TOPOJSON + FALLBACK)
+  // =========================================================================
+  const mapGroup = new THREE.Group();
+  scene.add(mapGroup);
+
+  const COUNTY_STYLE = {
+    "桃園市": { fill: 0x162b44, border: 0x38bdf8, elev: 0.42 },
+    "新竹市": { fill: 0x1c3a52, border: 0x22d3ee, elev: 0.48 },
+    "新竹縣": { fill: 0x14333d, border: 0x34d399, elev: 0.44 },
+    "苗栗縣": { fill: 0x1d2d44, border: 0x818cf8, elev: 0.40 }
+  };
+  const CONTEXT_COUNTIES = new Set(["新北市", "臺北市", "臺中市", "宜蘭縣", "南投縣"]);
+
+  function addPolygonMesh(rings, style, isContext) {
+    if (!rings || !rings.length) return;
+    const outer = rings[0];
+    if (!outer || outer.length < 3) return;
+    const shape = new THREE.Shape();
+    outer.forEach((pt, idx) => {
+      const p = project(pt[0], pt[1]);
+      if (idx === 0) shape.moveTo(p.x, -p.z);
+      else shape.lineTo(p.x, -p.z);
+    });
+    const depth = isContext ? 0.14 : style.elev;
+    const geom = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: !isContext,
+      bevelThickness: 0.04,
+      bevelSize: 0.04,
+      bevelSegments: 2
+    });
+    geom.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({
+      color: isContext ? 0x0d1626 : style.fill,
+      roughness: 0.85,
+      metalness: 0.12
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.receiveShadow = true;
+    mesh.position.y = 0;
+    mapGroup.add(mesh);
+
+    if (!isContext) {
+      const pts = outer.map(pt => {
+        const p = project(pt[0], pt[1]);
+        return new THREE.Vector3(p.x, depth + 0.05, p.z);
+      });
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const lineMat = new THREE.LineBasicMaterial({ color: style.border, transparent: true, opacity: 0.65 });
+      mapGroup.add(new THREE.Line(lineGeo, lineMat));
+    }
+  }
+
+  function clearMapGroup() {
+    while (mapGroup.children.length) {
+      const c = mapGroup.children.pop();
+      if (c.geometry) c.geometry.dispose();
+      if (c.material) c.material.dispose();
+    }
+  }
+
+  function renderFallbackMap() {
+    clearMapGroup();
+    for (const [name, ring] of Object.entries(FALLBACK_COUNTIES)) {
+      addPolygonMesh([ring], COUNTY_STYLE[name], false);
+    }
+  }
+
+  async function loadTaiwanTopoJSON() {
+    renderFallbackMap();
+    const statusEl = document.getElementById("map-status");
+    try {
+      const resp = await fetch("https://cdn.jsdelivr.net/npm/taiwan-atlas@2021.9.20/counties-10t.json");
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const topo = await resp.json();
+      const geo = topojson.feature(topo, topo.objects.counties);
+      clearMapGroup();
+      for (const feat of geo.features) {
+        const cname = feat.properties && (feat.properties.COUNTYNAME || feat.properties.name);
+        const isMain = Boolean(COUNTY_STYLE[cname]);
+        const isCtx = CONTEXT_COUNTIES.has(cname);
+        if (!isMain && !isCtx) continue;
+        const g = feat.geometry;
+        if (g.type === "Polygon") {
+          addPolygonMesh(g.coordinates, COUNTY_STYLE[cname], isCtx);
+        } else if (g.type === "MultiPolygon") {
+          for (const poly of g.coordinates) {
+            addPolygonMesh(poly, COUNTY_STYLE[cname], isCtx);
+          }
+        }
+      }
+      const corridorPts = [
+        [121.37,25.06],[121.30,25.01],[121.22,24.95],[121.14,24.91],
+        [121.03,24.82],[120.98,24.80],[120.90,24.68],[120.82,24.56],[120.66,24.44]
+      ].map(([lng,lat]) => {
+        const p = project(lng,lat);
+        return new THREE.Vector3(p.x, 0.52, p.z);
+      });
+      const curve = new THREE.CatmullRomCurve3(corridorPts);
+      const spineGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(60));
+      const spineMat = new THREE.LineBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.28 });
+      mapGroup.add(new THREE.Line(spineGeo, spineMat));
+
+      statusEl.textContent = "已載入台灣官方縣市地形";
+    } catch (err) {
+      statusEl.textContent = "離線簡化輪廓";
+    }
+  }
+
+  // =========================================================================
+  // 5. CUTE UNIQUE PHOTO-INSPIRED 3D HOSPITAL MINIATURES (VOLUME ∝ SHARE)
+  // =========================================================================
+  const TIER_COLORS = {
+    "醫學中心": { main: 0x06b6d4, emissive: 0x0e7490, window: "#cffafe", accent: 0x22d3ee },
+    "區域醫院": { main: 0xf59e0b, emissive: 0x92400e, window: "#fef3c7", accent: 0xfbbf24 },
+    "財報地區": { main: 0x10b981, emissive: 0x065f46, window: "#d1fae5", accent: 0x34d399 },
+    "推估地區": { main: 0x818cf8, emissive: 0x3730a3, window: "#e0e7ff", accent: 0xa5b4fc }
+  };
+
+  // Real-photo-inspired bespoke architectural profiles for landmark & major hospitals
+  const BESPOKE_ARCH = {
+    "1132070011": { kind:"changGungCampus", wall:0xf5f5f0, trim:0x0284c7, roof:0xe2e8f0, winStyle:"ribbon", cross:0x0284c7, label:"四棟白藍帶醫療園區＋停機坪" },
+    "0412040012": { kind:"ntuhTwin",        wall:0xf3e8d2, trim:0x15803d, roof:0xd6cfc2, winStyle:"grid",   cross:0x16a34a, label:"暖米雙棟新舊大樓＋臺大綠冠" },
+    "0132010014": { kind:"mohwAtrium",      wall:0xf8fafc, trim:0x0ea5e9, roof:0xcbd5e1, winStyle:"ribbon", cross:0x0d9488, label:"白色弧形玻璃中庭醫療大樓" },
+    "1112010519": { kind:"mackayCombined",  wall:0xdbeafe, trim:0x2563eb, roof:0x3b82f6, winStyle:"brick",  cross:0xffffff, label:"馬偕本院十字塔＋兒童方舟翼樓" },
+    "1333050017": { kind:"cmuModern",       wall:0xf1f5f9, trim:0x38bdf8, roof:0x0ea5e9, winStyle:"ribbon", cross:0x0284c7, label:"流線銀白河岸園區＋藍玻中庭" },
+    "1532100049": { kind:"urbanStep",       wall:0xfde6d2, trim:0xf97316, roof:0xfdba74, winStyle:"grid",   cross:0xea580c, label:"暖杏橘調階梯雙翼區域大樓" },
+    "1132071036": { kind:"resortCurve",     wall:0xf8fafc, trim:0x14b8a6, roof:0x99f6e4, winStyle:"ribbon", cross:0x0f766e, label:"龜山弧形綠意花園醫療園區" },
+    "1532011154": { kind:"urbanFin",        wall:0xe2e8f0, trim:0x3b82f6, roof:0x1d4ed8, winStyle:"vertical",cross:0x2563eb, label:"藍玻直條現代高樓地標" },
+    "0532090029": { kind:"militaryH",       wall:0xe7eadc, trim:0x4d7c0f, roof:0x65a30d, winStyle:"grid",   cross:0xdc2626, label:"對稱H型軍醫建築＋停機坪" },
+    "1132010024": { kind:"catholicChapel",  wall:0xfef3ec, trim:0xe11d48, roof:0xfda4af, winStyle:"arched", cross:0xfde047, label:"暖粉紅瓦聖堂尖頂＋金十字" },
+    "1135050020": { kind:"cornerTurret",    wall:0xfce7dd, trim:0xea580c, roof:0xfb923c, winStyle:"grid",   cross:0xdc2626, label:"圓角磚橘地標塔樓＋紅十字" },
+    "1535010051": { kind:"multiEmerald",    wall:0xf0fdf4, trim:0x10b981, roof:0x34d399, winStyle:"ribbon", cross:0x059669, label:"翡翠綠白階梯綜合園區＋停機坪" },
+    "0933050018": { kind:"twinSkybridge",   wall:0xfef3c7, trim:0x0284c7, roof:0xfcd34d, winStyle:"grid",   cross:0x0284c7, label:"暖黃雙棟空橋大樓＋藍雨遮" },
+    "1112010528": { kind:"cathayGreen",     wall:0xf8fafc, trim:0x16a34a, roof:0x22c55e, winStyle:"vertical",cross:0x15803d, label:"國泰翠綠白框簡約現代樓" },
+    "0135010016": { kind:"mohwAtrium",      wall:0xf0f9ff, trim:0x38bdf8, roof:0x7dd3fc, winStyle:"cottage",cross:0x0284c7, label:"山城天藍白牆中庭醫療樓" },
+    "0932020025": { kind:"urbanFin",        wall:0xeef2ff, trim:0x6366f1, roof:0x818cf8, winStyle:"vertical",cross:0xef4444, label:"薰衣草藍切角玻璃醫療大樓" },
+    "0632010014": { kind:"gardenVilla",     wall:0xf5f5f4, trim:0x0d9488, roof:0x2dd4bf, winStyle:"cottage",cross:0x0f766e, label:"榮民暖白青綠斜頂庭園院區" },
+    "0633030010": { kind:"gardenVilla",     wall:0xfefce8, trim:0xb91c1c, roof:0xdc2626, winStyle:"cottage",cross:0x15803d, label:"竹東紅瓦斜頂山景花園醫院" },
+    "1133060019": { kind:"catholicChapel",  wall:0xf0f9ff, trim:0x0284c7, roof:0x60a5fa, winStyle:"arched", cross:0xffffff, label:"天藍拱窗鐘樓＋屋頂白十字" },
+    "0132010023": { kind:"gardenVilla",     wall:0xecfdf5, trim:0x10b981, roof:0x6ee7b7, winStyle:"cottage",cross:0x059669, label:"薄荷綠療癒斜頂花園院區" },
+    "0932020016": { kind:"maternityDome",   wall:0xfff1f2, trim:0xf43f5e, roof:0xfda4af, winStyle:"arched", cross:0xf43f5e, label:"粉嫩圓頂精品婦幼醫院" },
+    "S04":        { kind:"maternityGable",  wall:0xfdf2f8, trim:0xec4899, roof:0xf9a8d4, winStyle:"arched", cross:0xec4899, label:"櫻花粉斜頂拱窗婦幼院區" },
+    "S05":        { kind:"maternityDome",   wall:0xfff7ed, trim:0xfb7185, roof:0xfecdd3, winStyle:"arched", cross:0xf43f5e, label:"蜜桃粉雙層圓頂婦幼大樓" },
+    "S08":        { kind:"maternityGable",  wall:0xfefce8, trim:0xf472b6, roof:0xfbcfe8, winStyle:"arched", cross:0xec4899, label:"奶油黃粉頂溫馨婦幼醫院" },
+    "S01":        { kind:"gardenVilla",     wall:0xf5f3ff, trim:0x8b5cf6, roof:0xc4b5fd, winStyle:"cottage",cross:0x7c3aed, label:"柔紫庭園斜頂療養院舍" },
+    "S02":        { kind:"gardenVilla",     wall:0xecfeff, trim:0x06b6d4, roof:0x67e8f9, winStyle:"cottage",cross:0x0891b2, label:"清新水藍山坡花園院區" },
+    "S12":        { kind:"gardenVilla",     wall:0xf0fdf4, trim:0x22c55e, roof:0x86efac, winStyle:"cottage",cross:0x16a34a, label:"關西森綠斜頂療癒別墅" },
+    "0512040014": { kind:"militaryH",       wall:0xf1f5f9, trim:0x15803d, roof:0x86efac, winStyle:"grid",   cross:0xdc2626, label:"軍醫對稱白綠雙翼院區" },
+    "1532040066": { kind:"cornerTurret",    wall:0xfef9c3, trim:0x0ea5e9, roof:0x38bdf8, winStyle:"ribbon", cross:0x0284c7, label:"陽光鵝黃圓塔轉角醫院" },
+    "1532040039": { kind:"twinSkybridge",   wall:0xe0f2fe, trim:0x6366f1, roof:0x93c5fd, winStyle:"grid",   cross:0xef4444, label:"天藍雙棟連通社區醫院" }
+  };
+
+  // Rich pastel palettes & styles so every remaining district hospital is also 100% unique
+  const CUTE_PALETTES = [
+    { wall:0xfff7ed, trim:0xf97316, roof:0xfdba74, cross:0xea580c, name:"暖橘白牆" },
+    { wall:0xf0fdf4, trim:0x10b981, roof:0x6ee7b7, cross:0x059669, name:"薄荷白牆" },
+    { wall:0xf0f9ff, trim:0x0ea5e9, roof:0x7dd3fc, cross:0x0284c7, name:"晴空藍白" },
+    { wall:0xfdf2f8, trim:0xec4899, roof:0xf9a8d4, cross:0xdb2777, name:"櫻花粉白" },
+    { wall:0xfefce8, trim:0xeab308, roof:0xfde047, cross:0xca8a04, name:"奶油鵝黃" },
+    { wall:0xf5f3ff, trim:0x8b5cf6, roof:0xc4b5fd, cross:0x7c3aed, name:"粉紫丁香" },
+    { wall:0xecfeff, trim:0x06b6d4, roof:0x67e8f9, cross:0x0891b2, name:"海洋青綠" },
+    { wall:0xfff1f2, trim:0xf43f5e, roof:0xfda4af, cross:0xe11d48, name:"珊瑚粉紅" },
+    { wall:0xf7fee7, trim:0x65a30d, roof:0xbef264, cross:0x4d7c0f, name:"青蘋果綠" },
+    { wall:0xfef3c7, trim:0xd97706, roof:0xfcd34d, cross:0xb45309, name:"暖杏奶茶" },
+    { wall:0xeef2ff, trim:0x4f46e5, roof:0xa5b4fc, cross:0x4338ca, name:"靛藍牛奶" },
+    { wall:0xfaf5ff, trim:0xa855f7, roof:0xd8b4fe, cross:0x9333ea, name:"薰衣草白" }
+  ];
+  const GEN_KINDS = [
+    { kind:"cutePitched",  label:"可愛斜屋頂小屋" },
+    { kind:"cuteDome",     label:"圓頂天窗小醫院" },
+    { kind:"cuteLWing",    label:"L型雙翼附花園" },
+    { kind:"cuteStepped",  label:"階梯露台現代樓" },
+    { kind:"cuteRoundBay", label:"圓弧轉角採光樓" },
+    { kind:"cuteTwin",     label:"迷你雙塔連通樓" }
+  ];
+  const WIN_STYLES = ["grid", "ribbon", "arched", "vertical", "cottage", "brick"];
+
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h);
+  }
+
+  function getArchConfig(h, idx) {
+    if (BESPOKE_ARCH[h.id]) return BESPOKE_ARCH[h.id];
+    const seed = hashStr(h.id + "_" + idx);
+    const pal = CUTE_PALETTES[(seed + idx * 5) % CUTE_PALETTES.length];
+    const gk = GEN_KINDS[(seed + idx) % GEN_KINDS.length];
+    const winStyle = WIN_STYLES[(seed >> 3) % WIN_STYLES.length];
+    const rotY = ((seed % 4) * Math.PI) / 2;
+    return {
+      kind: gk.kind,
+      wall: pal.wall,
+      trim: pal.trim,
+      roof: pal.roof,
+      cross: pal.cross,
+      winStyle,
+      rotY,
+      hasTrees: (seed % 2) === 0,
+      hasSkylight: (seed % 3) === 0,
+      label: `${pal.name}${gk.label}`
+    };
+  }
+
+  // Super-cute kawaii procedural facade textures (rounded windows + cozy flower boxes!)
+  const facadeTexCache = new Map();
+  function drawRoundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function makeCuteFacadeTexture(wallHex, trimHex, winStyle) {
+    const key = `${wallHex}_${trimHex}_${winStyle}_kawaii`;
+    if (facadeTexCache.has(key)) return facadeTexCache.get(key);
+
+    const c = document.createElement("canvas");
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext("2d");
+    const wCol = "#" + wallHex.toString(16).padStart(6, "0");
+    const tCol = "#" + trimHex.toString(16).padStart(6, "0");
+
+    // Soft pastel base wall
+    ctx.fillStyle = wCol;
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Cozy subtle horizontal pastel stripes / brick charm
+    if (winStyle === "brick") {
+      ctx.fillStyle = "rgba(255,255,255,0.45)";
+      for (let y = 28; y < 128; y += 32) ctx.fillRect(0, y, 128, 4);
+      ctx.fillStyle = tCol;
+      ctx.globalAlpha = 0.14;
+      for (let y = 0; y < 128; y += 16) ctx.fillRect(0, y, 128, 2);
+      ctx.globalAlpha = 1.0;
+    } else {
+      ctx.fillStyle = tCol;
+      ctx.globalAlpha = 0.18;
+      for (let y = 28; y < 128; y += 32) ctx.fillRect(0, y, 128, 5);
+      ctx.globalAlpha = 1.0;
+    }
+
+    // Kawaii rounded windows with warm creamy glow & little sills / flower dots
+    if (winStyle === "ribbon") {
+      for (let y = 10; y < 118; y += 26) {
+        drawRoundRect(ctx, 8, y, 112, 13, 6);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        drawRoundRect(ctx, 10, y + 2, 108, 9, 4);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fill();
+        for (let x = 14; x < 110; x += 22) {
+          drawRoundRect(ctx, x, y + 3, 15, 7, 3);
+          ctx.fillStyle = "#fef9c3";
+          ctx.fill();
+        }
+      }
+    } else if (winStyle === "arched") {
+      for (let y = 12; y < 116; y += 30) {
+        for (let x = 14; x < 112; x += 28) {
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(x + 9, y + 8, 9.5, Math.PI, 0);
+          ctx.lineTo(x + 18.5, y + 20);
+          ctx.lineTo(x - 0.5, y + 20);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = "#fef08a";
+          ctx.beginPath();
+          ctx.arc(x + 9, y + 8, 7, Math.PI, 0);
+          ctx.lineTo(x + 16, y + 18);
+          ctx.lineTo(x + 2, y + 18);
+          ctx.closePath();
+          ctx.fill();
+          // Tiny pink flower box sill
+          ctx.fillStyle = "#fb7185";
+          ctx.fillRect(x + 1, y + 18, 16, 3);
+        }
+      }
+    } else if (winStyle === "cottage") {
+      for (let y = 12; y < 116; y += 30) {
+        for (let x = 14; x < 112; x += 28) {
+          drawRoundRect(ctx, x - 2, y - 2, 20, 20, 5);
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+          drawRoundRect(ctx, x, y, 16, 16, 4);
+          ctx.fillStyle = "#fde68a";
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(x + 7, y, 2, 16);
+          ctx.fillRect(x, y + 7, 16, 2);
+          ctx.fillStyle = "#4ade80";
+          ctx.fillRect(x, y + 16, 16, 3);
+        }
+      }
+    } else {
+      // Cute rounded-pill cozy windows (grid / vertical / brick)
+      for (let y = 10; y < 116; y += 26) {
+        for (let x = 12; x < 112; x += 26) {
+          drawRoundRect(ctx, x - 1.5, y - 1.5, 17, 17, 5);
+          ctx.fillStyle = "#ffffff";
+          ctx.fill();
+          drawRoundRect(ctx, x, y, 14, 14, 4);
+          ctx.fillStyle = ((x + y) % 52 === 0) ? "#bae6fd" : "#fef08a";
+          ctx.fill();
+          // Cute specular highlight dot
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.beginPath();
+          ctx.arc(x + 4, y + 4, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    facadeTexCache.set(key, tex);
+    return tex;
+  }
+
+  // Soft rounded-corner bevelled toy-block geometry helper!
+  function makeRoundedBoxGeo(w, hh, d) {
+    const r = Math.min(w, d) * 0.18;
+    const hw = w / 2 - r, hd = d / 2 - r;
+    const s = new THREE.Shape();
+    s.moveTo(-hw, -d / 2);
+    s.lineTo(hw, -d / 2);
+    s.quadraticCurveTo(w / 2, -d / 2, w / 2, -hd);
+    s.lineTo(w / 2, hd);
+    s.quadraticCurveTo(w / 2, d / 2, hw, d / 2);
+    s.lineTo(-hw, d / 2);
+    s.quadraticCurveTo(-w / 2, d / 2, -w / 2, hd);
+    s.lineTo(-w / 2, -hd);
+    s.quadraticCurveTo(-w / 2, -d / 2, -hw, -d / 2);
+    const bev = Math.min(0.025, Math.min(w, hh, d) * 0.12);
+    const depth = Math.max(0.01, hh - bev * 2);
+    const geo = new THREE.ExtrudeGeometry(s, {
+      depth,
+      bevelEnabled: true,
+      bevelThickness: bev,
+      bevelSize: bev,
+      bevelSegments: 2,
+      curveSegments: 5
+    });
+    // Rotate so extrusion goes upward along +Y, centered around (0, hh/2, 0)
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, bev, 0);
+    return geo;
+  }
+
+  // Cute chunky cushion medical cross badge
+  function addCrossBadge(parent, x, y, z, crossColor, sc) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    const back = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.145 * sc, 0.145 * sc, 0.055 * sc, 16),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
+    );
+    back.rotation.x = Math.PI / 2;
+    const cMat = new THREE.MeshStandardMaterial({ color: crossColor, emissive: crossColor, emissiveIntensity: 0.28, roughness: 0.25 });
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.17 * sc, 0.058 * sc, 0.075 * sc), cMat);
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.058 * sc, 0.17 * sc, 0.075 * sc), cMat);
+    g.add(back, hBar, vBar);
+    parent.add(g);
+  }
+
+  function addChapelCross(parent, x, y, z, color) {
+    const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.38, roughness: 0.22 });
+    const v = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.26, 8), mat);
+    v.position.set(x, y + 0.13, z);
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 8), mat);
+    h.rotation.z = Math.PI / 2;
+    h.position.set(x, y + 0.18, z);
+    parent.add(v, h);
+  }
+
+  function addHelipad(parent, x, y, z, r) {
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r * 1.04, 0.035, 18),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 })
+    );
+    pad.position.set(x, y + 0.017, z);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(r * 0.68, r * 0.86, 18),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, y + 0.037, z);
+    const hMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const l1 = new THREE.Mesh(new THREE.BoxGeometry(r * 0.14, 0.01, r * 0.82), hMat);
+    l1.position.set(x - r * 0.23, y + 0.038, z);
+    const l2 = new THREE.Mesh(new THREE.BoxGeometry(r * 0.14, 0.01, r * 0.82), hMat);
+    l2.position.set(x + r * 0.23, y + 0.038, z);
+    const mid = new THREE.Mesh(new THREE.BoxGeometry(r * 0.52, 0.01, r * 0.15), hMat);
+    mid.position.set(x, y + 0.038, z);
+    parent.add(pad, ring, l1, l2, mid);
+  }
+
+  // Adorable fluffy blossom tree (3 puff balls + tiny pastel blossom dots!)
+  function addCuteTree(parent, x, y, z, sc) {
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024 * sc, 0.038 * sc, 0.10 * sc, 7),
+      new THREE.MeshStandardMaterial({ color: 0xa16207, roughness: 0.85 })
+    );
+    trunk.position.set(x, y + 0.05 * sc, z);
+    const c1 = new THREE.Mesh(new THREE.SphereGeometry(0.095 * sc, 9, 8), new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 }));
+    c1.position.set(x, y + 0.145 * sc, z);
+    const c2 = new THREE.Mesh(new THREE.SphereGeometry(0.068 * sc, 8, 7), new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.6 }));
+    c2.position.set(x + 0.048 * sc, y + 0.185 * sc, z + 0.025 * sc);
+    const c3 = new THREE.Mesh(new THREE.SphereGeometry(0.058 * sc, 8, 7), new THREE.MeshStandardMaterial({ color: 0xbbf7d0, roughness: 0.6 }));
+    c3.position.set(x - 0.042 * sc, y + 0.175 * sc, z - 0.02 * sc);
+    const blossom = new THREE.Mesh(new THREE.SphereGeometry(0.026 * sc, 6, 5), new THREE.MeshStandardMaterial({ color: 0xf9a8d4, emissive: 0xf472b6, emissiveIntensity: 0.25 }));
+    blossom.position.set(x + 0.03 * sc, y + 0.23 * sc, z + 0.04 * sc);
+    parent.add(trunk, c1, c2, c3, blossom);
+  }
+
+  // Adorable striped cafe-style entrance awning!
+  function addAwning(parent, x, y, z, w, d, color) {
+    const stripes = 5;
+    const sw = w / stripes;
+    for (let i = 0; i < stripes; i++) {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(sw * 0.98, 0.055, d),
+        new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? color : 0xffffff, roughness: 0.35 })
+      );
+      m.position.set(x - w / 2 + sw * (i + 0.5), y, z);
+      m.rotation.x = 0.18;
+      parent.add(m);
+    }
+  }
+
+  // Cute chunky miniature ambulance parked beside landmark hospitals!
+  function addMiniAmbulance(parent, x, y, z, rotY) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = rotY || 0;
+    const body = new THREE.Mesh(makeRoundedBoxGeo(0.20, 0.11, 0.12), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 }));
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.028, 0.124), new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35 }));
+    stripe.position.y = 0.055;
+    const siren = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 0.7 }));
+    siren.position.set(0.03, 0.125, 0);
+    const wMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+    for (const wx of [-0.055, 0.055]) {
+      for (const wz of [-0.055, 0.055]) {
+        const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.02, 8), wMat);
+        wh.rotation.x = Math.PI / 2;
+        wh.position.set(wx, 0.022, wz);
+        g.add(wh);
+      }
+    }
+    g.add(body, stripe, siren);
+    parent.add(g);
+  }
+
+  // Cute golden floating star crown for 4.0+ Green top-rated hospitals!
+  function addGoldStarCrown(parent, x, y, z) {
+    const star = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.075, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 0.55, roughness: 0.2, metalness: 0.3 })
+    );
+    star.position.set(x, y + 0.12, z);
+    star.scale.set(1, 1.25, 0.55);
+    parent.add(star);
+  }
+
+  function addGableRoof(parent, x, y, z, w, h, d, color) {
+    const shape = new THREE.Shape();
+    shape.moveTo(-w / 2, 0);
+    shape.lineTo(w / 2, 0);
+    shape.lineTo(0, h);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 2 });
+    geo.translate(0, 0, -d / 2);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.45 }));
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+  }
+
+  function buildCuteHospital(h, idx, style) {
+    const baseCfg = getArchConfig(h, idx);
+    const rStyle = getRatingStyle(h.rating);
+    const cfg = Object.assign({}, baseCfg, {
+      wall: rStyle.wall,
+      trim: rStyle.trim,
+      roof: rStyle.roof,
+      cross: rStyle.cross
+    });
+    h.archLabel = baseCfg.label;
+
+    const archGroup = new THREE.Group();
+    const wallTex = makeCuteFacadeTexture(cfg.wall, cfg.trim, cfg.winStyle);
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: wallTex,
+      emissive: style.emissive,
+      emissiveIntensity: 0.22,
+      roughness: 0.42,
+      metalness: 0.08
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: cfg.trim,
+      emissive: cfg.trim,
+      emissiveIntensity: 0.22,
+      roughness: 0.35,
+      metalness: 0.15
+    });
+    const roofMat = new THREE.MeshStandardMaterial({
+      color: cfg.roof,
+      roughness: 0.48,
+      metalness: 0.1
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.18,
+      roughness: 0.15,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.88
+    });
+
+    const box = (w, hh, d, x, y, z, mat) => {
+      const useRound = w >= 0.24 && d >= 0.24 && hh >= 0.12;
+      const geo = useRound ? makeRoundedBoxGeo(w, hh, d) : new THREE.BoxGeometry(w, hh, d);
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, useRound ? y : (y + hh / 2), z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      archGroup.add(m);
+      return m;
+    };
+    const cyl = (rTop, rBot, hh, seg, x, y, z, mat) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, hh, seg), mat);
+      m.position.set(x, y + hh / 2, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      archGroup.add(m);
+      return m;
+    };
+
+    switch (cfg.kind) {
+      case "changGungCampus": {
+        box(0.56, 1.00, 0.42, -0.24, 0, -0.16, wallMat);
+        box(0.58, 0.05, 0.44, -0.24, 0.98, -0.16, trimMat);
+        box(0.50, 0.84, 0.40,  0.28, 0,  0.14, wallMat);
+        box(0.52, 0.05, 0.42,  0.28, 0.82,  0.14, trimMat);
+        box(0.36, 0.66, 0.34,  0.30, 0, -0.28, wallMat);
+        box(0.34, 0.56, 0.34, -0.32, 0,  0.28, wallMat);
+        box(0.38, 0.12, 0.14,  0.02, 0.46, 0.0, glassMat);
+        addHelipad(archGroup, -0.24, 1.03, -0.16, 0.17);
+        addCrossBadge(archGroup, 0.28, 0.94, 0.35, cfg.cross, 0.9);
+        addCuteTree(archGroup, -0.05, 0, 0.44, 1.0);
+        addCuteTree(archGroup,  0.08, 0, -0.44, 0.9);
+        break;
+      }
+      case "ntuhTwin": {
+        box(0.68, 0.96, 0.48, -0.10, 0, -0.10, wallMat);
+        box(0.72, 0.06, 0.52, -0.10, 0.94, -0.10, trimMat);
+        box(0.46, 0.66, 0.44,  0.26, 0,  0.20, wallMat);
+        box(0.49, 0.05, 0.47,  0.26, 0.64,  0.20, trimMat);
+        cyl(0.24, 0.26, 0.16, 12, -0.12, 0, 0.24, glassMat);
+        addHelipad(archGroup, -0.10, 1.00, -0.10, 0.18);
+        addCrossBadge(archGroup, -0.10, 0.80, 0.16, cfg.cross, 0.9);
+        addCuteTree(archGroup, -0.46, 0, 0.32, 1.0);
+        break;
+      }
+      case "mackayCombined": {
+        // Combined Mackay main tower + Christian cross spire + Noah's Ark children's wing & rooftop trees
+        box(0.60, 0.96, 0.62, -0.14, 0, -0.06, wallMat);
+        box(0.64, 0.06, 0.66, -0.14, 0.94, -0.06, trimMat);
+        addChapelCross(archGroup, -0.14, 1.00, -0.06, 0xffffff);
+        box(0.46, 0.56, 0.44,  0.26, 0,  0.18, wallMat);
+        box(0.54, 0.14, 0.34,  0.24, 0.32, 0.22, roofMat);
+        addCuteTree(archGroup, 0.26, 0.56, 0.18, 0.85);
+        addAwning(archGroup, -0.14, 0.15, 0.30, 0.36, 0.15, cfg.trim);
+        addCrossBadge(archGroup, -0.14, 0.78, 0.27, cfg.cross, 0.85);
+        break;
+      }
+      case "mackayBrick": {
+        box(0.74, 0.96, 0.66, 0, 0, 0, wallMat);
+        box(0.78, 0.06, 0.70, 0, 0.94, 0, trimMat);
+        box(0.42, 0.14, 0.42, 0, 0.98, 0, roofMat);
+        addAwning(archGroup, 0, 0.16, 0.38, 0.42, 0.16, cfg.trim);
+        addChapelCross(archGroup, 0, 1.12, 0, 0xffffff);
+        addCrossBadge(archGroup, 0, 0.78, 0.34, 0xdc2626, 0.85);
+        break;
+      }
+      case "mackayKids": {
+        box(0.36, 0.96, 0.76, -0.20, 0, 0, wallMat);
+        box(0.72, 0.88, 0.36,  0.04, 0, -0.20, wallMat);
+        const arkMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xca8a04, emissiveIntensity: 0.18, roughness: 0.32 });
+        box(0.86, 0.24, 0.34, 0.06, 0.34, 0.20, arkMat);
+        addCuteTree(archGroup, 0.22, 0.58, 0.22, 0.85);
+        addCuteTree(archGroup, -0.02, 0.58, 0.24, 0.75);
+        addCrossBadge(archGroup, -0.20, 0.80, 0.39, 0xfef08a, 0.8);
+        break;
+      }
+      case "cmuModern": {
+        cyl(0.38, 0.38, 0.96, 16, -0.10, 0, -0.05, wallMat);
+        box(0.46, 0.96, 0.52,  0.14, 0, -0.05, wallMat);
+        cyl(0.40, 0.40, 0.07, 16, -0.10, 0.94, -0.05, trimMat);
+        box(0.48, 0.07, 0.54,  0.14, 0.94, -0.05, trimMat);
+        box(0.34, 0.52, 0.36, -0.34, 0, 0.30, wallMat);
+        cyl(0.18, 0.18, 0.12, 12, 0.14, 0.99, -0.05, glassMat);
+        addAwning(archGroup, 0.14, 0.14, 0.26, 0.36, 0.16, cfg.trim);
+        addCrossBadge(archGroup, 0.14, 0.78, 0.22, cfg.cross, 0.85);
+        addCuteTree(archGroup, 0.42, 0, 0.34, 0.95);
+        break;
+      }
+      case "mohwAtrium": {
+        box(0.82, 0.92, 0.52, 0, 0, -0.08, wallMat);
+        box(0.86, 0.06, 0.56, 0, 0.90, -0.08, trimMat);
+        cyl(0.28, 0.30, 0.64, 14, 0, 0, 0.22, glassMat);
+        cyl(0.30, 0.30, 0.05, 14, 0, 0.62, 0.22, trimMat);
+        addCrossBadge(archGroup, 0, 0.78, 0.20, cfg.cross, 0.9);
+        addCuteTree(archGroup, -0.44, 0, 0.32, 0.9);
+        addCuteTree(archGroup,  0.44, 0, 0.32, 0.9);
+        break;
+      }
+      case "catholicChapel": {
+        box(0.76, 0.78, 0.68, 0, 0, 0, wallMat);
+        addGableRoof(archGroup, 0, 0.78, 0, 0.82, 0.28, 0.72, cfg.roof);
+        addAwning(archGroup, 0, 0.15, 0.38, 0.38, 0.16, cfg.trim);
+        addChapelCross(archGroup, 0, 1.04, 0.22, cfg.cross);
+        addCuteTree(archGroup, -0.44, 0, 0.30, 0.85);
+        break;
+      }
+      case "resortCurve": {
+        box(0.92, 0.44, 0.66, 0, 0, 0, wallMat);
+        box(0.70, 0.42, 0.50, -0.06, 0.44, -0.04, wallMat);
+        box(0.74, 0.05, 0.54, -0.06, 0.84, -0.04, trimMat);
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.20, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), glassMat);
+        dome.position.set(-0.06, 0.88, -0.04);
+        archGroup.add(dome);
+        addCuteTree(archGroup, 0.34, 0.44, 0.16, 0.85);
+        addCuteTree(archGroup, 0.34, 0.44, -0.16, 0.8);
+        addCrossBadge(archGroup, -0.06, 0.68, 0.23, cfg.cross, 0.85);
+        break;
+      }
+      case "militaryH": {
+        box(0.28, 0.88, 0.82, -0.28, 0, 0, wallMat);
+        box(0.28, 0.88, 0.82,  0.28, 0, 0, wallMat);
+        box(0.36, 0.74, 0.38,  0, 0, 0, wallMat);
+        box(0.88, 0.05, 0.86,  0, 0.86, 0, trimMat);
+        addHelipad(archGroup, 0, 0.91, 0, 0.18);
+        addCrossBadge(archGroup, 0, 0.60, 0.21, cfg.cross, 0.85);
+        break;
+      }
+      case "multiEmerald": {
+        box(0.62, 0.94, 0.52, -0.14, 0, -0.08, wallMat);
+        box(0.46, 0.68, 0.48,  0.26, 0,  0.14, wallMat);
+        box(0.66, 0.06, 0.56, -0.14, 0.92, -0.08, trimMat);
+        box(0.50, 0.05, 0.52,  0.26, 0.66,  0.14, trimMat);
+        addHelipad(archGroup, -0.14, 0.98, -0.08, 0.16);
+        addCrossBadge(archGroup, 0.26, 0.52, 0.40, cfg.cross, 0.85);
+        break;
+      }
+      case "twinSkybridge": {
+        box(0.38, 0.96, 0.58, -0.26, 0, 0, wallMat);
+        box(0.38, 0.84, 0.58,  0.26, 0, 0, wallMat);
+        box(0.40, 0.05, 0.60, -0.26, 0.94, 0, trimMat);
+        box(0.40, 0.05, 0.60,  0.26, 0.82, 0, trimMat);
+        box(0.24, 0.15, 0.22,  0, 0.52, 0, glassMat);
+        addAwning(archGroup, 0, 0.14, 0.34, 0.52, 0.16, cfg.trim);
+        addCrossBadge(archGroup, -0.26, 0.76, 0.30, cfg.cross, 0.8);
+        break;
+      }
+      case "cornerTurret": {
+        box(0.72, 0.94, 0.68, -0.04, 0, -0.04, wallMat);
+        cyl(0.26, 0.26, 1.02, 14, 0.26, 0, 0.22, wallMat);
+        cyl(0.28, 0.28, 0.06, 14, 0.26, 1.00, 0.22, trimMat);
+        box(0.76, 0.05, 0.72, -0.04, 0.92, -0.04, trimMat);
+        addCrossBadge(archGroup, 0.26, 0.82, 0.48, cfg.cross, 0.8);
+        break;
+      }
+      case "urbanFin":
+      case "cathayGreen": {
+        box(0.72, 1.00, 0.64, 0, 0, 0, wallMat);
+        box(0.78, 0.09, 0.70, 0, 0.94, 0, trimMat);
+        box(0.46, 0.22, 0.18, 0, 0, 0.34, glassMat);
+        addCrossBadge(archGroup, 0, 0.80, 0.34, cfg.cross, 0.85);
+        break;
+      }
+      case "urbanStep": {
+        box(0.84, 0.56, 0.72, 0, 0, 0, wallMat);
+        box(0.62, 0.44, 0.54, 0.06, 0.56, -0.04, wallMat);
+        box(0.66, 0.06, 0.58, 0.06, 0.98, -0.04, trimMat);
+        addAwning(archGroup, 0, 0.16, 0.40, 0.46, 0.16, cfg.trim);
+        addCrossBadge(archGroup, 0.06, 0.82, 0.25, cfg.cross, 0.85);
+        break;
+      }
+      case "maternityDome": {
+        box(0.76, 0.74, 0.68, 0, 0, 0, wallMat);
+        box(0.80, 0.06, 0.72, 0, 0.72, 0, trimMat);
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), roofMat);
+        dome.position.set(0, 0.77, 0);
+        archGroup.add(dome);
+        addAwning(archGroup, 0, 0.16, 0.38, 0.42, 0.16, cfg.trim);
+        addCrossBadge(archGroup, 0, 0.56, 0.36, cfg.cross, 0.85);
+        addCuteTree(archGroup, -0.44, 0, 0.32, 0.85);
+        break;
+      }
+      case "maternityGable": {
+        box(0.78, 0.74, 0.64, 0, 0, 0, wallMat);
+        addGableRoof(archGroup, 0, 0.74, 0, 0.84, 0.28, 0.68, cfg.roof);
+        addAwning(archGroup, 0, 0.15, 0.36, 0.44, 0.16, cfg.trim);
+        addCrossBadge(archGroup, 0, 0.56, 0.34, cfg.cross, 0.85);
+        addCuteTree(archGroup, 0.44, 0, 0.30, 0.85);
+        break;
+      }
+      case "gardenVilla": {
+        box(0.84, 0.66, 0.62, 0, 0, -0.04, wallMat);
+        addGableRoof(archGroup, 0, 0.66, -0.04, 0.90, 0.30, 0.68, cfg.roof);
+        addAwning(archGroup, 0, 0.14, 0.32, 0.38, 0.14, cfg.trim);
+        addCrossBadge(archGroup, 0, 0.50, 0.29, cfg.cross, 0.8);
+        addCuteTree(archGroup, -0.44, 0, 0.30, 0.95);
+        addCuteTree(archGroup,  0.44, 0, 0.30, 0.9);
+        addCuteTree(archGroup,  0.42, 0, -0.34, 0.85);
+        break;
+      }
+      case "cutePitched": {
+        box(0.78, 0.72, 0.66, 0, 0, 0, wallMat);
+        addGableRoof(archGroup, 0, 0.72, 0, 0.84, 0.28, 0.70, cfg.roof);
+        addAwning(archGroup, 0, 0.14, 0.37, 0.38, 0.14, cfg.trim);
+        addCrossBadge(archGroup, 0, 0.54, 0.35, cfg.cross, 0.8);
+        if (cfg.hasTrees) addCuteTree(archGroup, -0.42, 0, 0.32, 0.85);
+        break;
+      }
+      case "cuteDome": {
+        box(0.76, 0.74, 0.70, 0, 0, 0, wallMat);
+        box(0.80, 0.05, 0.74, 0, 0.72, 0, trimMat);
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), cfg.hasSkylight ? glassMat : roofMat);
+        dome.position.set(0, 0.77, 0);
+        archGroup.add(dome);
+        addCrossBadge(archGroup, 0, 0.56, 0.37, cfg.cross, 0.8);
+        break;
+      }
+      case "cuteLWing": {
+        box(0.46, 0.92, 0.76, -0.18, 0, 0, wallMat);
+        box(0.72, 0.66, 0.42,  0.04, 0, -0.18, wallMat);
+        box(0.49, 0.05, 0.79, -0.18, 0.90, 0, trimMat);
+        addCrossBadge(archGroup, -0.18, 0.72, 0.40, cfg.cross, 0.8);
+        addCuteTree(archGroup, 0.24, 0, 0.24, 0.9);
+        break;
+      }
+      case "cuteStepped": {
+        box(0.84, 0.52, 0.74, 0, 0, 0, wallMat);
+        box(0.58, 0.44, 0.52, -0.06, 0.52, -0.04, wallMat);
+        box(0.62, 0.06, 0.56, -0.06, 0.94, -0.04, trimMat);
+        addCrossBadge(archGroup, -0.06, 0.76, 0.24, cfg.cross, 0.8);
+        if (cfg.hasTrees) addCuteTree(archGroup, 0.32, 0.52, 0.18, 0.75);
+        break;
+      }
+      case "cuteRoundBay": {
+        cyl(0.40, 0.42, 0.90, 14, 0, 0, 0, wallMat);
+        cyl(0.43, 0.43, 0.06, 14, 0, 0.88, 0, trimMat);
+        cyl(0.24, 0.26, 0.14, 12, 0, 0.94, 0, roofMat);
+        addCrossBadge(archGroup, 0, 0.68, 0.42, cfg.cross, 0.8);
+        break;
+      }
+      default: {
+        box(0.38, 0.92, 0.58, -0.24, 0, 0, wallMat);
+        box(0.38, 0.76, 0.58,  0.24, 0, 0, wallMat);
+        box(0.22, 0.14, 0.22,  0, 0.44, 0, trimMat);
+        addCrossBadge(archGroup, -0.24, 0.72, 0.31, cfg.cross, 0.78);
+        if (cfg.hasTrees) addCuteTree(archGroup, 0, 0, 0.34, 0.8);
+        break;
+      }
+    }
+
+    // Cute bonus touches: mini ambulance for landmark hospitals + golden star crown for 4.0+ rated hospitals
+    if (h.landmark) {
+      addMiniAmbulance(archGroup, 0.36, 0, 0.44, -0.35);
+    }
+    if (h.rating !== null && h.rating >= 4.0) {
+      addGoldStarCrown(archGroup, 0, 1.06, 0);
+    }
+    if (cfg.rotY) archGroup.rotation.y = cfg.rotY;
+
+    archGroup.traverse(node => {
+      if (node.isMesh) {
+        node.userData.hospitalId = h.id;
+      }
+    });
+
+    return { archGroup, wallMat };
+  }
+
+  const buildingsGroup = new THREE.Group();
+  scene.add(buildingsGroup);
+
+  const pickMeshes = [];
+  const hospitalObjs = [];
+
+  const usedCoords = [];
+  function resolvePosition(lng, lat) {
+    let p = project(lng, lat);
+    for (let pass = 0; pass < 6; pass++) {
+      let moved = false;
+      for (const u of usedCoords) {
+        const dx = p.x - u.x;
+        const dz = p.z - u.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 2.3) {
+          const angle = d > 0.001 ? Math.atan2(dz, dx) : (usedCoords.length * 2.39996);
+          const push = (2.4 - d) * 0.65;
+          p = { x: p.x + Math.cos(angle) * push, z: p.z + Math.sin(angle) * push };
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+    usedCoords.push(p);
+    return p;
+  }
+
+  HOSPITALS.forEach((h, idx) => {
+    const style = getRatingStyle(h.rating);
+    const pos = resolvePosition(h.lng, h.lat);
+    const baseY = (COUNTY_STYLE[h.county] ? COUNTY_STYLE[h.county].elev : 0.42) + 0.04;
+
+    const grp = new THREE.Group();
+    grp.position.set(pos.x, baseY, pos.z);
+
+    // Cute rounded stone plinth with tier-colored glowing rim so hospital tiers stay clear
+    const podGeo = new THREE.CylinderGeometry(0.62, 0.68, 0.14, 16);
+    podGeo.translate(0, 0.07, 0);
+    const podMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b, roughness: 0.6, metalness: 0.2
+    });
+    const podium = new THREE.Mesh(podGeo, podMat);
+    podium.receiveShadow = true;
+    podium.userData.hospitalId = h.id;
+    grp.add(podium);
+
+    const tierRimGeo = new THREE.RingGeometry(0.56, 0.68, 24);
+    tierRimGeo.rotateX(-Math.PI / 2);
+    const tierRimMat = new THREE.MeshBasicMaterial({
+      color: style.accent, side: THREE.DoubleSide, transparent: true, opacity: 0.85
+    });
+    const tierRim = new THREE.Mesh(tierRimGeo, tierRimMat);
+    tierRim.position.y = 0.145;
+    grp.add(tierRim);
+
+    const { archGroup, wallMat } = buildCuteHospital(h, idx, style);
+    archGroup.position.y = 0.14;
+    grp.add(archGroup);
+
+    archGroup.traverse(node => {
+      if (node.isMesh) pickMeshes.push(node);
+    });
+    pickMeshes.push(podium);
+
+    const ringGeo = new THREE.RingGeometry(0.58, 0.78, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: style.accent, side: THREE.DoubleSide, transparent: true, opacity: 0.0
+    });
+    const pulseRing = new THREE.Mesh(ringGeo, ringMat);
+    pulseRing.position.y = 0.03;
+    grp.add(pulseRing);
+
+    buildingsGroup.add(grp);
+
+    hospitalObjs.push({
+      data: h,
+      group: grp,
+      archGroup,
+      podium,
+      tierRim,
+      towerMat: wallMat,
+      podMat,
+      pulseRing,
+      ringMat,
+      pos,
+      baseY,
+      curH: 0.01,
+      targetH: 0.01,
+      curFoot: 0.5,
+      targetFoot: 0.5,
+      visible: true
+    });
+  });
+
+  // =========================================================================
+  // 6. APPLICATION STATE & PROPORTIONAL-TO-SHARE VOLUME CALCULATION
+  // =========================================================================
+  const isMobileInit = window.innerWidth < 768;
+  const state = {
+    year: 2024,
+    playing: false,
+    speed: 1,
+    county: "ALL",
+    tier: "ALL",
+    scaleMode: "volume", // 'volume' (3D Volume ∝ Share) | 'height' (Linear Height ∝ Share)
+    showLCG: true,
+    selectedId: null,
+    hoveredId: null,
+    hudOpen: !isMobileInit,
+    settingsOpen: !isMobileInit,
+    footerExtraOpen: !isMobileInit
+  };
+
+  function calcDimensionsByShare(share) {
+    if (!share || share <= 0) return { h: 0.001, foot: 0.3 };
+    if (state.scaleMode === "volume") {
+      // Exact 3D volume proportionality: V = foot^2 * h ∝ share (taller & slightly larger for clear rating colors!)
+      const k = Math.cbrt(share);
+      const foot = Math.max(0.85, k * 6.4);
+      const h = Math.max(1.45, k * 46.0);
+      return { h, foot };
+    } else {
+      // Linear height strictly proportional to regional share
+      const h = Math.max(1.2, share * 150.0);
+      const foot = 1.3 + Math.cbrt(share) * 2.4;
+      return { h, foot };
+    }
+  }
+
+  function isFilteredIn(h) {
+    if (!state.showLCG && h.id === "1132070011") return false;
+    if (state.county !== "ALL" && h.county !== state.county) return false;
+    if (state.tier !== "ALL" && h.cat !== state.tier) return false;
+    return true;
+  }
+
+  function updateTargets() {
+    const yr = state.year;
+    hospitalObjs.forEach(obj => {
+      const h = obj.data;
+      const share = getShare(h, yr, state.showLCG);
+      const shown = isFilteredIn(h) && share > 0;
+      obj.visible = shown;
+      if (shown) {
+        const dims = calcDimensionsByShare(share);
+        obj.targetH = dims.h;
+        obj.targetFoot = dims.foot;
+        obj.group.visible = true;
+      } else {
+        obj.targetH = 0.001;
+        obj.targetFoot = 0.15;
+      }
+    });
+    updateHUD();
+    if (state.selectedId) renderInspector(state.selectedId);
+  }
+
+  // =========================================================================
+  // 7. HUD, LEADERBOARD & INSPECTOR RENDERING (SHARE-FIRST)
+  // =========================================================================
+  function getProvenanceInfo(yr) {
+    if (OFFICIAL_YEARS.has(yr)) {
+      return { text: "官方財報／申報實測年", cls: "bg-cyan-950 text-cyan-300 border-cyan-700/60" };
+    }
+    if (yr >= 2018) {
+      return { text: "實測點線性內插年", cls: "bg-indigo-950 text-indigo-300 border-indigo-700/60" };
+    }
+    return { text: "早期門檻(>6億)＋趨勢回推", cls: "bg-amber-950 text-amber-300 border-amber-700/60" };
+  }
+
+  function updateHUD() {
+    const yr = state.year;
+    document.getElementById("hud-year").textContent = String(yr);
+    document.getElementById("mobile-year-badge").textContent = String(yr);
+
+    const prov = getProvenanceInfo(yr);
+    const provEl = document.getElementById("hud-provenance");
+    provEl.textContent = prov.text;
+    provEl.className = "text-[10px] px-2 py-0.5 rounded-full border inline-block " + prov.cls;
+
+    const active = HOSPITALS.filter(h => isFilteredIn(h) && (h.series[yr] || 0) > 0);
+    const regTotal = getRegionTotal(yr, state.showLCG);
+    const regTotal16 = getRegionTotal(2016, state.showLCG);
+
+    document.getElementById("hud-count").textContent = String(active.length);
+    document.getElementById("hud-total").textContent = regTotal.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " 億";
+
+    const gEl = document.getElementById("hud-growth");
+    if (regTotal16 > 0) {
+      const pct = ((regTotal - regTotal16) / regTotal16) * 100;
+      gEl.textContent = (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%";
+      gEl.className = "text-base font-bold tabular-nums mt-0.5 " + (pct >= 0 ? "text-emerald-400" : "text-amber-400");
+    } else {
+      gEl.textContent = "—";
+    }
+
+    // 4-County Share Bars (%)
+    const counties = ["桃園市", "新竹市", "新竹縣", "苗栗縣"];
+    const cColors = { "桃園市": "bg-sky-400", "新竹市": "bg-cyan-400", "新竹縣": "bg-emerald-400", "苗栗縣": "bg-indigo-400" };
+    const cVals = counties.map(c => {
+      const val = HOSPITALS.filter(h => h.county === c && (state.showLCG || h.id !== "1132070011"))
+                           .reduce((a, h) => a + (h.series[yr] || 0), 0);
+      return { name: c, val, pct: regTotal > 0 ? (val / regTotal) * 100 : 0 };
+    });
+    document.getElementById("hud-county-bars").innerHTML = cVals.map(c => {
+      return `<div class="text-[11px]">
+        <div class="flex justify-between text-slate-300 mb-0.5">
+          <span>${c.name}</span><span class="font-semibold tabular-nums">${c.pct.toFixed(1)}% <span class="text-slate-400 font-normal">(${c.val.toFixed(0)}億)</span></span>
+        </div>
+        <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+          <div class="h-full ${cColors[c.name]} rounded-full transition-all duration-300" style="width:${Math.min(100, c.pct).toFixed(1)}%"></div>
+        </div>
+      </div>`;
+    }).join("");
+
+    // Top 6 by regional share
+    const top6 = active.slice().sort((a,b) => (b.series[yr]||0) - (a.series[yr]||0)).slice(0, 6);
+    const listEl = document.getElementById("hud-top-list");
+    listEl.innerHTML = top6.map((h, i) => {
+      const isSel = state.selectedId === h.id;
+      const sh = getShare(h, yr, state.showLCG) * 100;
+      return `<button type="button" data-hid="${h.id}" class="top-row w-full text-left px-2 py-1 rounded-lg text-[11px] flex items-center justify-between transition ${isSel ? "bg-cyan-900/70 border border-cyan-500/60" : "hover:bg-slate-800/80 border border-transparent"}">
+        <span class="truncate pr-2"><span class="text-slate-400 mr-1.5">${i+1}.</span><span class="text-slate-100 font-medium">${h.short}</span></span>
+        <span class="font-bold text-cyan-300 tabular-nums shrink-0">${sh.toFixed(1)}%</span>
+      </button>`;
+    }).join("");
+
+    listEl.querySelectorAll(".top-row").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const hid = btn.getAttribute("data-hid");
+        selectHospital(hid, true);
+        if (window.innerWidth < 768) setHudOpen(false);
+      });
+    });
+
+    document.querySelectorAll(".mile-btn, .year-pick-btn").forEach(b => {
+      b.classList.toggle("active", Number(b.getAttribute("data-year")) === yr);
+    });
+    document.getElementById("year-slider").value = String(yr);
+  }
+
+  function renderInspector(hid) {
+    const h = HOSPITALS.find(x => x.id === hid);
+    if (!h) return;
+    const drawer = document.getElementById("inspector-drawer");
+    drawer.classList.remove("hidden");
+    drawer.classList.add("flex");
+
+    document.getElementById("ins-badge").textContent = h.tier;
+    const rStyle = getRatingStyle(h.rating);
+    const rb = document.getElementById("ins-rating-badge");
+    rb.textContent = h.rating !== null ? `★ ${h.rating.toFixed(1)}（${h.ratingCount.toLocaleString()}則）` : "無現存評分";
+    rb.className = "text-[10px] px-2 py-0.5 rounded font-bold border inline-block " + rStyle.badgeCls;
+    document.getElementById("ins-arch-tag").textContent = h.archLabel || "特色微縮建築";
+    document.getElementById("ins-name").textContent = h.name;
+    document.getElementById("ins-loc").textContent = `${h.county} ${h.dist}（${h.lat.toFixed(4)}°N, ${h.lng.toFixed(4)}°E）`;
+    document.getElementById("ins-cur-yr-lbl").textContent = `${state.year} 年${state.showLCG ? "桃竹苗" : "在地"}市佔率`;
+    document.getElementById("ins-cur-rev-lbl").textContent = `${state.year} 年總營業額`;
+
+    const curShare = getShare(h, state.year, state.showLCG) * 100;
+    const curVal = h.series[state.year] || 0;
+    document.getElementById("ins-cur-share").textContent = curVal > 0 ? `${curShare.toFixed(2)}%` : "尚未開幕/退場";
+    document.getElementById("ins-cur-rev").textContent = curVal > 0 ? `${curVal.toFixed(2)} 億元` : "0.00 億元";
+
+    const sh16 = getShare(h, 2016, state.showLCG) * 100;
+    const sh24 = getShare(h, 2024, state.showLCG) * 100;
+    const v16 = h.series[2016] || 0;
+    const v24 = h.series[2024] || 0;
+    const grEl = document.getElementById("ins-gr8");
+    const grRevEl = document.getElementById("ins-gr8-rev");
+    if (v16 > 0 && v24 > 0) {
+      const diffPp = sh24 - sh16;
+      grEl.textContent = (diffPp >= 0 ? "+" : "") + diffPp.toFixed(2) + " pp";
+      grEl.className = "font-semibold tabular-nums " + (diffPp >= 0 ? "text-emerald-400" : "text-rose-400");
+      const revGr = ((v24 - v16) / v16) * 100;
+      grRevEl.textContent = (revGr >= 0 ? "+" : "") + revGr.toFixed(1) + "%";
+      grRevEl.className = "font-semibold tabular-nums " + (revGr >= 0 ? "text-emerald-400" : "text-rose-400");
+    } else if (v24 > 0 && v16 === 0) {
+      grEl.textContent = `+${sh24.toFixed(2)} pp`;
+      grEl.className = "font-semibold text-cyan-300 tabular-nums";
+      grRevEl.textContent = "新設起飛";
+      grRevEl.className = "font-semibold text-amber-300";
+    } else {
+      grEl.textContent = "已整併/退場";
+      grEl.className = "font-semibold text-amber-400";
+      grRevEl.textContent = "—";
+      grRevEl.className = "font-semibold text-slate-400";
+    }
+
+    document.getElementById("ins-pts").textContent = h.pts24 ? `${h.pts24.toFixed(2)} 億點` : "推估院所";
+    document.getElementById("ins-op").textContent = h.op24 !== undefined && h.op24 !== null ? `${h.op24 >= 0 ? "+" : ""}${h.op24.toFixed(2)} 億` : "—";
+    document.getElementById("ins-net").textContent = h.net24 !== undefined && h.net24 !== null ? `${h.net24 >= 0 ? "+" : ""}${h.net24.toFixed(2)} 億` : "—";
+    document.getElementById("ins-cap").textContent = (h.docs24 && h.beds24) ? `${h.docs24} / ${h.beds24}` : "—";
+    document.getElementById("ins-note").textContent = h.note;
+
+    // Dual-axis inline SVG sparkline: Market Share (%) in cyan + Total Revenue (億元) in amber
+    const shares = YEARS.map(y => getShare(h, y, state.showLCG) * 100);
+    const revs = YEARS.map(y => h.series[y] || 0);
+    const maxS = Math.max(0.5, ...shares) * 1.18;
+    const maxR = Math.max(1.0, ...revs) * 1.18;
+    const W = 244, H = 74, padL = 30, padR = 30, padT = 10, padB = 16;
+
+    const sPts = YEARS.map((y, i) => ({
+      x: padL + (i / (YEARS.length - 1)) * (W - padL - padR),
+      y: padT + (1 - shares[i] / maxS) * (H - padT - padB)
+    }));
+    const rPts = YEARS.map((y, i) => ({
+      x: padL + (i / (YEARS.length - 1)) * (W - padL - padR),
+      y: padT + (1 - revs[i] / maxR) * (H - padT - padB)
+    }));
+
+    const sPath = sPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const sArea = sPath + ` L${sPts[sPts.length-1].x.toFixed(1)},${(H-padB).toFixed(1)} L${sPts[0].x.toFixed(1)},${(H-padB).toFixed(1)} Z`;
+    const rPath = rPts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const curIdx = state.year - 2013;
+    const curS = sPts[curIdx];
+    const curR = rPts[curIdx];
+
+    document.getElementById("ins-sparkline").innerHTML = `
+      <svg viewBox="0 0 ${W} ${H}" class="w-full h-auto block">
+        <line x1="${padL}" y1="${H-padB}" x2="${W-padR}" y2="${H-padB}" stroke="#334155" stroke-width="1"/>
+        <text x="${padL-4}" y="${padT+4}" text-anchor="end" font-size="8.5" fill="#67e8f9">${maxS.toFixed(1)}%</text>
+        <text x="${padL-4}" y="${H-padB}" text-anchor="end" font-size="8.5" fill="#64748b">0%</text>
+        <text x="${W-padR+4}" y="${padT+4}" text-anchor="start" font-size="8.5" fill="#fcd34d">${maxR.toFixed(0)}億</text>
+        <text x="${W-padR+4}" y="${H-padB}" text-anchor="start" font-size="8.5" fill="#64748b">0億</text>
+        <text x="${padL}" y="${H-5}" font-size="9" fill="#94a3b8">2013</text>
+        <text x="${(padL+W-padR)/2}" y="${H-5}" text-anchor="middle" font-size="9" fill="#94a3b8">2019</text>
+        <text x="${W-padR}" y="${H-5}" text-anchor="end" font-size="9" fill="#94a3b8">2024</text>
+        <path d="${sArea}" fill="rgba(34,211,238,0.13)"/>
+        <path d="${sPath}" fill="none" stroke="#22d3ee" stroke-width="2"/>
+        <path d="${rPath}" fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4,2"/>
+        <line x1="${curS.x.toFixed(1)}" y1="${padT}" x2="${curS.x.toFixed(1)}" y2="${H-padB}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2,2"/>
+        <circle cx="${curS.x.toFixed(1)}" cy="${curS.y.toFixed(1)}" r="3.8" fill="#22d3ee" stroke="#0f172a" stroke-width="1.4"/>
+        <circle cx="${curR.x.toFixed(1)}" cy="${curR.y.toFixed(1)}" r="3.8" fill="#fbbf24" stroke="#0f172a" stroke-width="1.4"/>
+      </svg>`;
+  }
+
+  function selectHospital(hid, shouldFly) {
+    state.selectedId = hid;
+    const h = HOSPITALS.find(x => x.id === hid);
+    if (h) {
+      renderInspector(hid);
+      if (shouldFly) flyToHospital(h);
+      updateHUD();
+    }
+  }
+
+  // =========================================================================
+  // 8. RAYCASTING & 3D-TO-2D LABEL PROJECTION
+  // =========================================================================
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const tooltip = document.getElementById("hover-tooltip");
+
+  function raycastHospital(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hits = raycaster.intersectObjects(buildingsGroup.children, true);
+    for (const hit of hits) {
+      let cur = hit.object;
+      let vis = true;
+      let hid = cur.userData && cur.userData.hospitalId;
+      while (cur) {
+        if (!cur.visible) { vis = false; break; }
+        if (!hid && cur.userData && cur.userData.hospitalId) hid = cur.userData.hospitalId;
+        cur = cur.parent;
+      }
+      if (vis && hid) return hid;
+    }
+    return null;
+  }
+
+  function updateHover(clientX, clientY) {
+    if (isDragging) {
+      tooltip.classList.add("hidden");
+      return;
+    }
+    const hid = raycastHospital(clientX, clientY);
+    state.hoveredId = hid;
+    if (hid) {
+      const h = HOSPITALS.find(x => x.id === hid);
+      const rev = h.series[state.year] || 0;
+      const sh = getShare(h, state.year, state.showLCG) * 100;
+      document.getElementById("tt-name").textContent = h.name;
+      const rTxt = h.rating !== null ? ` · ★ ${h.rating.toFixed(1)}` : "";
+      document.getElementById("tt-meta").textContent = `${h.county} ${h.dist} · ${h.tier}${rTxt}`;
+      document.getElementById("tt-share").textContent = `市佔 ${sh.toFixed(2)}%`;
+      document.getElementById("tt-rev").textContent = `營收 ${rev.toFixed(2)} 億`;
+      tooltip.style.left = Math.min(window.innerWidth - 260, clientX + 14) + "px";
+      tooltip.style.top = Math.min(window.innerHeight - 110, clientY + 14) + "px";
+      tooltip.classList.remove("hidden");
+      renderer.domElement.style.cursor = "pointer";
+    } else {
+      tooltip.classList.add("hidden");
+      renderer.domElement.style.cursor = "grab";
+    }
+  }
+
+  function handleCanvasClick(clientX, clientY) {
+    const hid = raycastHospital(clientX, clientY);
+    if (hid) {
+      selectHospital(hid, false);
+    }
+  }
+
+  const labelLayer = document.getElementById("label-layer");
+  const COUNTY_CENTROIDS = [
+    { name: "桃園市", lng: 121.26, lat: 24.94 },
+    { name: "新竹市", lng: 120.94, lat: 24.80 },
+    { name: "新竹縣", lng: 121.14, lat: 24.71 },
+    { name: "苗栗縣", lng: 120.88, lat: 24.51 }
+  ].map(c => {
+    const el = document.createElement("div");
+    el.className = "map-label county-lbl";
+    el.textContent = c.name;
+    labelLayer.appendChild(el);
+    const p = project(c.lng, c.lat);
+    return { el, vec: new THREE.Vector3(p.x, 0.65, p.z) };
+  });
+
+  hospitalObjs.forEach(obj => {
+    const el = document.createElement("div");
+    el.className = "map-label";
+    el.style.display = "none";
+    labelLayer.appendChild(el);
+    obj.labelEl = el;
+  });
+
+  const projVec = new THREE.Vector3();
+  function updateLabels() {
+    const w = window.innerWidth, h = window.innerHeight;
+    COUNTY_CENTROIDS.forEach(c => {
+      projVec.copy(c.vec).project(camera);
+      if (projVec.z < 1) {
+        c.el.style.left = ((projVec.x * 0.5 + 0.5) * w) + "px";
+        c.el.style.top = ((-projVec.y * 0.5 + 0.5) * h) + "px";
+        c.el.style.display = "block";
+      } else {
+        c.el.style.display = "none";
+      }
+    });
+
+    const placedBoxes = [];
+    const candidates = hospitalObjs.filter(o => o.visible && (o.data.landmark || o.data.id === state.selectedId || o.data.id === state.hoveredId || camState.radius < 965));
+    candidates.sort((a, b) => {
+      const pa = (a.data.id === state.selectedId ? 10000 : a.data.id === state.hoveredId ? 5000 : (a.data.series[state.year] || 0));
+      const pb = (b.data.id === state.selectedId ? 10000 : b.data.id === state.hoveredId ? 5000 : (b.data.series[state.year] || 0));
+      return pb - pa;
+    });
+
+    hospitalObjs.forEach(o => { o.labelEl.style.display = "none"; });
+    for (const obj of candidates) {
+      projVec.set(obj.pos.x, obj.baseY + obj.curH * 1.08 + 0.85, obj.pos.z).project(camera);
+      if (projVec.z >= 1) continue;
+      const sx = (projVec.x * 0.5 + 0.5) * w;
+      const sy = (-projVec.y * 0.5 + 0.5) * h;
+      if (sx < 45 || sx > w - 45 || sy < 65 || sy > h - 85) continue;
+
+      const isHi = obj.data.id === state.selectedId || obj.data.id === state.hoveredId;
+      const padX = camState.radius < 9 ? 14 : 44;
+      const box = { x1: sx - padX, x2: sx + padX, y1: sy - 14, y2: sy + 4 };
+      if (!isHi && camState.radius >= 90 && placedBoxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2))) {
+        continue;
+      }
+      placedBoxes.push(box);
+      const sh = getShare(obj.data, state.year, state.showLCG) * 100;
+      const rev = obj.data.series[state.year] || 0;
+      obj.labelEl.textContent = isHi
+        ? `${obj.data.short} ${sh.toFixed(2)}%｜${rev.toFixed(1)}億`
+        : `${obj.data.short} ${sh.toFixed(1)}%`;
+      obj.labelEl.className = "map-label" + (isHi ? " highlight" : "");
+      obj.labelEl.style.left = sx + "px";
+      obj.labelEl.style.top = sy + "px";
+      obj.labelEl.style.display = "block";
+    }
+  }
+
+  // =========================================================================
+  // 9. PANEL TOGGLE HELPERS (MOBILE-FRIENDLY COLLAPSIBLE PANELS)
+  // =========================================================================
+  function setHudOpen(open) {
+    state.hudOpen = open;
+    const el = document.getElementById("left-hud");
+    el.classList.toggle("hidden", !open);
+    el.classList.toggle("flex", open);
+    el.classList.remove("md:flex");
+    const btn = document.getElementById("btn-toggle-hud");
+    btn.classList.toggle("active", open);
+    btn.textContent = open ? "收合面板" : "數據面板";
+  }
+
+  function setSettingsOpen(open) {
+    state.settingsOpen = open;
+    const el = document.getElementById("settings-panel");
+    el.classList.toggle("hidden", !open);
+    el.classList.toggle("flex", open);
+    el.classList.remove("md:flex");
+    document.getElementById("btn-toggle-settings").classList.toggle("active", open);
+  }
+
+  function setFooterExtraOpen(open) {
+    state.footerExtraOpen = open;
+    const el = document.getElementById("footer-extra");
+    el.classList.toggle("hidden", !open);
+    el.classList.toggle("flex", open);
+    el.classList.remove("md:flex");
+    const btn = document.getElementById("btn-toggle-footer-extra");
+    btn.classList.toggle("active", open);
+    btn.textContent = open ? "收合 ▴" : "節點/視角 ▾";
+  }
+
+  // Initialize panel states cleanly for current viewport
+  setHudOpen(state.hudOpen);
+  setSettingsOpen(state.settingsOpen);
+  setFooterExtraOpen(state.footerExtraOpen);
+
+  // =========================================================================
+  // 10. UI EVENT WIRING
+  // =========================================================================
+  let playTimer = null;
+
+  function setPlaying(shouldPlay) {
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+    state.playing = shouldPlay;
+    document.getElementById("play-icon").textContent = shouldPlay ? "⏸" : "▶";
+    document.getElementById("play-label").textContent = shouldPlay ? "暫停演變" : "播放演變";
+    if (shouldPlay) {
+      if (state.year >= 2024) state.year = 2013;
+      updateTargets();
+      const ms = Math.round(2400 / state.speed);
+      playTimer = setInterval(() => {
+        if (state.year < 2024) {
+          state.year += 1;
+          updateTargets();
+        } else {
+          setPlaying(false);
+        }
+      }, ms);
+    }
+  }
+
+  document.getElementById("btn-play").addEventListener("click", () => setPlaying(!state.playing));
+
+  document.getElementById("year-slider").addEventListener("input", e => {
+    if (state.playing) setPlaying(false);
+    state.year = Number(e.target.value);
+    updateTargets();
+  });
+
+  document.querySelectorAll(".speed-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.speed = Number(btn.getAttribute("data-speed"));
+      document.querySelectorAll(".speed-btn").forEach(b => b.classList.toggle("active", b === btn));
+      if (state.playing) setPlaying(true);
+    });
+  });
+
+  document.querySelectorAll(".mile-btn, .year-pick-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (state.playing) setPlaying(false);
+      state.year = Number(btn.getAttribute("data-year"));
+      updateTargets();
+    });
+  });
+
+  document.getElementById("btn-prev-year").addEventListener("click", () => {
+    if (state.playing) setPlaying(false);
+    if (state.year > 2013) {
+      state.year -= 1;
+      updateTargets();
+    }
+  });
+  document.getElementById("btn-next-year").addEventListener("click", () => {
+    if (state.playing) setPlaying(false);
+    if (state.year < 2024) {
+      state.year += 1;
+      updateTargets();
+    }
+  });
+
+  document.querySelectorAll(".cam-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-cam");
+      setCameraPreset(key);
+      document.querySelectorAll(".cam-btn").forEach(b => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  const searchInput = document.getElementById("hospital-search");
+  const searchDrop = document.getElementById("hospital-search-results");
+  function renderSearchResults(q) {
+    const kw = (q || "").trim().toLowerCase();
+    if (!kw) {
+      searchDrop.classList.add("hidden");
+      searchDrop.innerHTML = "";
+      return;
+    }
+    const matches = HOSPITALS.filter(h =>
+      h.name.toLowerCase().includes(kw) ||
+      h.short.toLowerCase().includes(kw) ||
+      h.county.toLowerCase().includes(kw) ||
+      h.dist.toLowerCase().includes(kw)
+    ).slice(0, 10);
+    if (matches.length === 0) {
+      searchDrop.innerHTML = '<div class="px-2.5 py-1.5 text-[11px] text-slate-400">查無符合院所</div>';
+    } else {
+      searchDrop.innerHTML = matches.map(h => {
+        const rev = h.series[state.year] || 0;
+        const rTxt = h.rating !== null ? `★${h.rating.toFixed(1)}` : "";
+        return `<button type="button" data-hid="${h.id}" class="search-item w-full text-left px-2.5 py-1.5 hover:bg-slate-800 flex items-center justify-between gap-2 text-[11px]">
+          <span class="truncate text-slate-100 font-medium">${h.short} <span class="text-slate-400 font-normal">${h.dist}</span></span>
+          <span class="text-cyan-300 tabular-nums shrink-0">${rTxt} ${rev.toFixed(1)}億</span>
+        </button>`;
+      }).join("");
+      searchDrop.querySelectorAll(".search-item").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const hid = btn.getAttribute("data-hid");
+          // Ensure filters don't hide the searched hospital
+          const targetH = HOSPITALS.find(x => x.id === hid);
+          if (targetH) {
+            if (state.county !== "ALL" && state.county !== targetH.county) {
+              state.county = "ALL";
+              document.getElementById("county-filter").value = "ALL";
+            }
+            if (state.tier !== "ALL" && state.tier !== targetH.cat) {
+              state.tier = "ALL";
+              document.getElementById("tier-filter").value = "ALL";
+            }
+            updateTargets();
+          }
+          selectHospital(hid, true);
+          searchDrop.classList.add("hidden");
+          searchInput.value = targetH ? targetH.short : "";
+          if (window.innerWidth < 768) setSettingsOpen(false);
+        });
+      });
+    }
+    searchDrop.classList.remove("hidden");
+  }
+  searchInput.addEventListener("input", e => renderSearchResults(e.target.value));
+  searchInput.addEventListener("focus", e => { if (e.target.value.trim()) renderSearchResults(e.target.value); });
+  document.addEventListener("click", e => {
+    if (!searchInput.contains(e.target) && !searchDrop.contains(e.target)) {
+      searchDrop.classList.add("hidden");
+    }
+  });
+
+  document.getElementById("county-filter").addEventListener("change", e => {
+    state.county = e.target.value;
+    updateTargets();
+    if (state.county === "桃園市") setCameraPreset("taoyuan");
+    else if (state.county === "新竹市" || state.county === "新竹縣") setCameraPreset("hsinchu");
+    else if (state.county === "苗栗縣") setCameraPreset("miaoli");
+    else setCameraPreset("overview");
+  });
+
+  document.getElementById("tier-filter").addEventListener("change", e => {
+    state.tier = e.target.value;
+    updateTargets();
+  });
+
+  document.getElementById("btn-scale-mode").addEventListener("click", e => {
+    state.scaleMode = state.scaleMode === "volume" ? "height" : "volume";
+    e.currentTarget.textContent = state.scaleMode === "volume" ? "體積 ∝ 佔比" : "高度 ∝ 佔比";
+    e.currentTarget.classList.toggle("active", state.scaleMode === "height");
+    updateTargets();
+  });
+
+  document.getElementById("btn-toggle-lcg").addEventListener("click", e => {
+    state.showLCG = !state.showLCG;
+    e.currentTarget.textContent = state.showLCG ? "含林口長庚" : "已隱藏林口長庚";
+    e.currentTarget.classList.toggle("active", !state.showLCG);
+    updateTargets();
+  });
+
+  document.getElementById("btn-toggle-hud").addEventListener("click", () => {
+    const next = !state.hudOpen;
+    setHudOpen(next);
+    if (next && window.innerWidth < 768) setSettingsOpen(false);
+  });
+  document.getElementById("btn-close-hud").addEventListener("click", () => setHudOpen(false));
+
+  document.getElementById("btn-toggle-settings").addEventListener("click", () => {
+    const next = !state.settingsOpen;
+    setSettingsOpen(next);
+    if (next && window.innerWidth < 768) setHudOpen(false);
+  });
+  document.getElementById("btn-close-settings").addEventListener("click", () => setSettingsOpen(false));
+
+  document.getElementById("btn-toggle-footer-extra").addEventListener("click", () => setFooterExtraOpen(!state.footerExtraOpen));
+
+  document.getElementById("btn-close-inspector").addEventListener("click", () => {
+    state.selectedId = null;
+    const drawer = document.getElementById("inspector-drawer");
+    drawer.classList.add("hidden");
+    drawer.classList.remove("flex");
+    updateHUD();
+  });
+
+  document.getElementById("btn-zoom-in").addEventListener("click", () => {
+    camState.desiredRadius = Math.max(8, camState.desiredRadius * 0.72);
+  });
+  document.getElementById("btn-zoom-out").addEventListener("click", () => {
+    camState.desiredRadius = Math.min(680, camState.desiredRadius * 1.35);
+  });
+
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // =========================================================================
+  // 11. ANIMATION LOOP (60FPS)
+  // =========================================================================
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const t = clock.getElapsedTime();
+
+    camState.target.lerp(camState.desiredTarget, 0.1);
+    camState.theta += (camState.desiredTheta - camState.theta) * 0.1;
+    camState.phi += (camState.desiredPhi - camState.phi) * 0.1;
+    camState.radius += (camState.desiredRadius - camState.radius) * 0.1;
+
+    const sinPhi = Math.sin(camState.phi);
+    camera.position.set(
+      camState.target.x + camState.radius * sinPhi * Math.sin(camState.theta),
+      camState.target.y + camState.radius * Math.cos(camState.phi),
+      camState.target.z + camState.radius * sinPhi * Math.cos(camState.theta)
+    );
+    camera.lookAt(camState.target);
+
+    for (const obj of hospitalObjs) {
+      obj.curH += (obj.targetH - obj.curH) * 0.075;
+      obj.curFoot += (obj.targetFoot - obj.curFoot) * 0.075;
+
+      if (!obj.visible && obj.curH < 0.03) {
+        obj.group.visible = false;
+        continue;
+      }
+      obj.group.visible = true;
+      obj.archGroup.scale.set(obj.curFoot, obj.curH, obj.curFoot);
+      obj.podium.scale.set(obj.curFoot * 1.02, 1, obj.curFoot * 1.02);
+      obj.tierRim.scale.set(obj.curFoot * 1.02, obj.curFoot * 1.02, 1);
+
+      const isSel = obj.data.id === state.selectedId;
+      const isHov = obj.data.id === state.hoveredId;
+      const isNewThisYear = obj.data.openYear && state.year === obj.data.openYear;
+
+      obj.towerMat.emissiveIntensity = isSel ? 0.65 : (isHov ? 0.48 : (isNewThisYear ? 0.42 + Math.sin(t * 4) * 0.2 : 0.22));
+
+      if (isSel || isNewThisYear) {
+        const pulse = 1 + ((t * 1.4) % 1) * 1.6;
+        obj.pulseRing.scale.set(obj.curFoot * pulse, obj.curFoot * pulse, 1);
+        obj.ringMat.opacity = Math.max(0, 0.85 - ((t * 1.4) % 1) * 0.85);
+      } else {
+        obj.ringMat.opacity = 0;
+      }
+    }
+
+    renderer.render(scene, camera);
+    updateLabels();
+  }
+
+  loadTaiwanTopoJSON();
+  updateTargets();
+  animate();
+})();
+</script>
+</body>
+</html>
